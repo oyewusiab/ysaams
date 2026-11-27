@@ -9,6 +9,7 @@ import { PublicAttendanceView } from './components/public/PublicAttendanceView'
 import { TerminalView } from './components/public/TerminalView'
 import { LeadershipPortalView } from './components/leadership/LeadershipPortalView'
 import { PublicSurveyView } from './components/gatheringPlace/PublicSurveyView'
+import { ParticipantConsentView } from './components/public/ParticipantConsentView'
 import { LeadershipRoute } from './types/database'
 import { attendanceService } from './services/attendanceService'
 import { parseAuthCallbackUrl } from './services/authService'
@@ -89,11 +90,21 @@ export function resolveLeadershipSubpath(path: string): LeadershipRoute {
   return 'not-found'
 }
 
+export function isConsentPath(path: string): boolean {
+  return /^\/consent\/[^/]+\/?$/.test(path)
+}
+
+export function extractConsentToken(path: string): string | null {
+  const match = path.match(/^\/consent\/([^/]+)\/?$/)
+  return match ? decodeURIComponent(match[1]) : null
+}
+
 export function extractSessionCode(path: string): string | null {
-  // Never match leadership, gathering place survey, or terminal paths as session codes
+  // Never match leadership, gathering place survey, consent, or terminal paths as session codes
   if (
     isLeadershipPath(path) ||
     isGatheringPlaceSurveyPath(path) ||
+    isConsentPath(path) ||
     path === '/terminal' ||
     path === '/terminal/'
   ) {
@@ -221,6 +232,12 @@ export const AppContent: React.FC = () => {
         </main>
       </div>
     )
+  }
+
+  // 2C. Public Accountless Participant Consent Review (/consent/:token)
+  const consentToken = extractConsentToken(currentPath)
+  if (consentToken) {
+    return <ParticipantConsentView token={consentToken} />
   }
 
   // 3. Public Direct Link /:sessionCode or Root /

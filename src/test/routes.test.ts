@@ -1,6 +1,8 @@
 import { describe, it, expect } from 'vitest'
 import {
   isLeadershipPath,
+  isConsentPath,
+  extractConsentToken,
   resolveInitialRoutePath,
   resolveLeadershipSubpath,
   extractSessionCode
@@ -81,12 +83,22 @@ describe('Route Architecture & Separation', () => {
     expect(extractSessionCode('/5bv21f/')).toBe('5BV21F')
   })
 
-  it('strictly excludes leadership and terminal paths from session code extraction', () => {
+  it('strictly excludes leadership, consent, and terminal paths from session code extraction', () => {
     expect(extractSessionCode('/la')).toBeNull()
     expect(extractSessionCode('/la/dashboard')).toBeNull()
     expect(extractSessionCode('/terminal')).toBeNull()
+    expect(extractSessionCode('/consent/abc123def')).toBeNull()
     expect(extractSessionCode('/')).toBeNull()
     expect(extractSessionCode('/123')).toBeNull() // invalid length
     expect(extractSessionCode('/TOOLONG123')).toBeNull() // invalid length
+  })
+
+  it('recognizes accountless participant consent routes cleanly', () => {
+    expect(isConsentPath('/consent/abcdef123456')).toBe(true)
+    expect(isConsentPath('/consent/tok-99/')).toBe(true)
+    expect(isConsentPath('/consent')).toBe(false)
+    expect(isLeadershipPath('/consent/tok-99')).toBe(false)
+    expect(extractConsentToken('/consent/abcdef123456')).toBe('abcdef123456')
+    expect(extractConsentToken('/5BV21F')).toBeNull()
   })
 })

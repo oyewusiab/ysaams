@@ -45,6 +45,7 @@ import { humanizeErrorMessage } from '../../lib/errorUtils'
 import { VisualAnalyticsView } from './VisualAnalyticsView'
 import { GatheringPlaceMonthlyReportWorkspace } from './GatheringPlaceMonthlyReportWorkspace'
 import { UnitLeaderGatheringPlaceReportsView } from './UnitLeaderGatheringPlaceReportsView'
+import { IndividualParticipationAnalyticsView } from './IndividualParticipationAnalyticsView'
 import { UserProfile } from '../../types/database'
 
 interface ReportingWorkspaceProps {
@@ -103,12 +104,14 @@ export const ReportingWorkspace: React.FC<ReportingWorkspaceProps> = ({
     canAccessGatheringPlace,
     canInitiateAttendanceAdjustment,
     canApproveAttendanceAdjustment,
+    canInitiateAttendanceCorrection,
+    canAccessIndividualAnalytics,
     isStakeLeader,
     isUnitLeader
   } = useAuth()
 
   const [activeReportSection, setActiveReportSection] = useState<
-    'standard' | 'gathering_place' | 'adjustments'
+    'standard' | 'gathering_place' | 'individual_analytics' | 'adjustments'
   >('standard')
 
   // Dynamically derive available activity categories from standard categories + activities prop
@@ -387,7 +390,7 @@ export const ReportingWorkspace: React.FC<ReportingWorkspaceProps> = ({
   }
 
   const handlePrint = () => {
-    triggerPrintReport(REPORT_TYPE_LABELS[criteria.reportType])
+    triggerPrintReport(REPORT_TYPE_LABELS[criteria.reportType], 'standard-attendance-report-document')
   }
 
   // Active Filter Summary Chips
@@ -470,7 +473,13 @@ export const ReportingWorkspace: React.FC<ReportingWorkspaceProps> = ({
   return (
     <div className="space-y-6">
       {/* Top Module Navigation Bar (Visible only to authorized roles) */}
-      {(canGenerateGatheringPlaceReport || canAccessGatheringPlace || isUnitLeader || canInitiateAttendanceAdjustment || canApproveAttendanceAdjustment) && (
+      {(canGenerateGatheringPlaceReport ||
+        canAccessGatheringPlace ||
+        canAccessIndividualAnalytics ||
+        isUnitLeader ||
+        canInitiateAttendanceAdjustment ||
+        canApproveAttendanceAdjustment ||
+        canInitiateAttendanceCorrection) && (
         <div className="flex border-b border-slate-800 no-print space-x-2 pb-1 overflow-x-auto">
           <button
             type="button"
@@ -500,7 +509,23 @@ export const ReportingWorkspace: React.FC<ReportingWorkspaceProps> = ({
               </span>
             </button>
           )}
-          {(canInitiateAttendanceAdjustment || canApproveAttendanceAdjustment || isStakeLeader) && (
+          {canAccessIndividualAnalytics && (
+            <button
+              type="button"
+              onClick={() => setActiveReportSection('individual_analytics')}
+              className={`px-4 py-2 text-xs font-bold transition rounded-xl flex items-center space-x-2 cursor-pointer whitespace-nowrap ${
+                activeReportSection === 'individual_analytics'
+                  ? 'bg-emerald-600 text-white shadow-md shadow-emerald-950'
+                  : 'bg-slate-900 text-slate-400 hover:text-white border border-slate-800'
+              }`}
+            >
+              <span>Individual Participation Analytics</span>
+            </button>
+          )}
+          {(canInitiateAttendanceAdjustment ||
+            canApproveAttendanceAdjustment ||
+            canInitiateAttendanceCorrection ||
+            isStakeLeader) && (
             <button
               type="button"
               onClick={() => setActiveReportSection('adjustments')}
@@ -510,16 +535,36 @@ export const ReportingWorkspace: React.FC<ReportingWorkspaceProps> = ({
                   : 'bg-slate-900 text-slate-400 hover:text-white border border-slate-800'
               }`}
             >
-              <span>Attendance Adjustments</span>
+              <span>Attendance Adjustments &amp; Corrections</span>
             </button>
           )}
         </div>
       )}
 
       {/* Dynamic Report Module View */}
-      {activeReportSection === 'adjustments' ? (
+      {activeReportSection === 'individual_analytics' ? (
         <div>
-          {canInitiateAttendanceAdjustment || canApproveAttendanceAdjustment || isStakeLeader ? (
+          {canAccessIndividualAnalytics ? (
+            <IndividualParticipationAnalyticsView
+              units={units}
+              activities={activities}
+              sessions={_sessions}
+              members={members}
+            />
+          ) : (
+            <div className="p-8 text-center text-red-400 text-xs">
+              Access Restricted. Individual Participation Analytics is available strictly to
+              System Administrators, Stake Presidency, Stake Clerk (read-only), authorized YSA
+              Leaders, and Ward Bishops.
+            </div>
+          )}
+        </div>
+      ) : activeReportSection === 'adjustments' ? (
+        <div>
+          {canInitiateAttendanceAdjustment ||
+          canApproveAttendanceAdjustment ||
+          canInitiateAttendanceCorrection ||
+          isStakeLeader ? (
             <GatheringPlaceMonthlyReportWorkspace
               units={units}
               activities={activities}
@@ -530,7 +575,7 @@ export const ReportingWorkspace: React.FC<ReportingWorkspaceProps> = ({
             />
           ) : (
             <div className="p-8 text-center text-red-400 text-xs">
-              Access Restricted. Attendance Adjustments require Stake Leadership or Clerk authorization.
+              Access Restricted. Attendance Adjustments and Corrections require authorized leadership or clerk permissions.
             </div>
           )}
         </div>
@@ -1193,6 +1238,23 @@ export const ReportingWorkspace: React.FC<ReportingWorkspaceProps> = ({
         </div>
       )}
 
+      {/* Printable Standard Register Container */}
+      <div id="standard-attendance-report-document" className="printable-report-doc space-y-6">
+        <div className="hidden print:block print-only-header border-b-2 border-slate-900 pb-2 mb-3">
+          <div className="text-center">
+            <h1 className="text-base font-black uppercase tracking-wider text-slate-950">
+              ABEOKUTA NIGERIA OBANTOKO STAKE &bull; YSA ATTENDANCE MANAGEMENT SYSTEM
+            </h1>
+            <h2 className="text-sm font-bold uppercase text-blue-900 mt-0.5">
+              {REPORT_TYPE_LABELS[criteria.reportType]}
+            </h2>
+          </div>
+          <div className="flex justify-between text-xs font-semibold text-slate-900 mt-2">
+            <span>Scope: {getExportMetadata().scopeLabel}</span>
+            <span>Period: {getExportMetadata().periodLabel}</span>
+          </div>
+        </div>
+
       {/* 5. Visual Analytics & KPI Cards */}
       {reportData && (
         <VisualAnalyticsView
@@ -1279,7 +1341,7 @@ export const ReportingWorkspace: React.FC<ReportingWorkspaceProps> = ({
           </div>
 
           {/* Grouping and Search Controls */}
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2 no-print">
             {/* Quick in-table search */}
             <div className="relative">
               <Search className="w-3.5 h-3.5 text-slate-500 absolute left-2.5 top-2" />
@@ -1577,6 +1639,7 @@ export const ReportingWorkspace: React.FC<ReportingWorkspaceProps> = ({
             )}
           </div>
         )}
+      </div>
       </div>
     </div>
   )}

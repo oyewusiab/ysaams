@@ -18,7 +18,9 @@ import {
   Zap,
   ShieldAlert,
   ShieldCheck,
-  AlertTriangle
+  AlertTriangle,
+  UserCheck,
+  Send
 } from 'lucide-react'
 import { useAuth } from '../../context/AuthContext'
 import { getLagosParts } from '../../lib/timezone'
@@ -35,13 +37,19 @@ import {
   GatheringPlaceReportLeaderSnapshot,
   StakeLeaderSignature,
   AttendanceAdjustment,
+  AttendanceCorrectionRecord,
   AppRole
 } from '../../types/database'
-import { gatheringPlaceReportService } from '../../services/gatheringPlaceReportService'
+import {
+  gatheringPlaceReportService,
+  normalizeReportItemsByUnit
+} from '../../services/gatheringPlaceReportService'
 import { attendanceAdjustmentService } from '../../services/attendanceAdjustmentService'
+import { attendanceCorrectionService } from '../../services/attendanceCorrectionService'
 import { GatheringPlaceReportDocument } from './GatheringPlaceReportDocument'
 import { SignatureManagementModal } from './SignatureManagementModal'
 import { AttendanceAdjustmentModal } from './AttendanceAdjustmentModal'
+import { AttendanceCorrectionModal } from './AttendanceCorrectionModal'
 import { exportToCsvAdvanced, exportToXlsxAdvanced, triggerPrintReport } from '../../lib/exportUtils'
 
 interface GatheringPlaceMonthlyReportWorkspaceProps {
@@ -82,10 +90,34 @@ export const GatheringPlaceMonthlyReportWorkspace: React.FC<
   usersList = [],
   initialTab = 'workspace'
 }) => {
-  const { user, isSystemAdmin, isStakePresident, isStakeLeader } = useAuth()
+  const {
+    user,
+    isStakeLeader,
+    hasStakeWideReadAccess,
+    assignedUnitIds,
+    reportUnitFilter,
+    canGenerateGatheringPlaceReport,
+    canApproveGatheringPlaceReport,
+    canInitiateAttendanceAdjustment,
+    canApproveAttendanceAdjustment,
+    canInitiateAttendanceCorrection,
+    canOverrideAttendanceCorrection
+  } = useAuth()
 
-  // Authorized Approver Check: strictly system_admin or verified Stake President
-  const canApprove = isSystemAdmin || (isStakeLeader && isStakePresident)
+  // Authorized Approver Check: strictly system_admin or verified Stake President (never ysa_leader)
+  const canApprove = canApproveGatheringPlaceReport
+
+  // Fail-closed unit scope for report generation:
+  // Stake-wide roles & explicitly stake-wide authorized YSA Leaders see all units;
+  // Unit-assigned YSA Leaders see strictly their assigned units;
+  // Unassigned YSA Leaders without explicit stake-wide authorization get 0 units.
+  const authorizedUnits = useMemo(() => {
+    if (hasStakeWideReadAccess) return units
+    if (user?.roles.includes('ysa_leader')) {
+      return units.filter((u) => assignedUnitIds.includes(u.id))
+    }
+    return []
+  }, [units, hasStakeWideReadAccess, user?.roles, assignedUnitIds])
 
   // Current year & month defaults dynamically derived from Africa/Lagos
   const lagosNow = getLagosParts(new Date())
@@ -93,12 +125,29 @@ export const GatheringPlaceMonthlyReportWorkspace: React.FC<
   const [selectedYear, setSelectedYear] = useState<number>(lagosNow.year)
   const [selectedMonth, setSelectedMonth] = useState<number>(lagosNow.month)
 
-  // Unit Selection State (8 Stake Units)
+  // Unit Selection State (scoped to authorizedUnits)
   const [selectedUnitIds, setSelectedUnitIds] = useState<string[]>(() =>
-    units.map((u) => u.id)
+    authorizedUnits.map((u) => u.id)
   )
+
+  useEffect(() => {
+    const allowedIds = new Set(authorizedUnits.map((u) => u.id))
+    setSelectedUnitIds((prev) => {
+      const filtered = prev.filter((id) => allowedIds.has(id))
+      if (filtered.length === 0 && authorizedUnits.length > 0 && prev.length === 0) {
+        return authorizedUnits.map((u) => u.id)
+      }
+      if (filtered.length !== prev.length) {
+        return filtered.length > 0 ? filtered : authorizedUnits.map((u) => u.id)
+      }
+      return prev
+    })
+  }, [authorizedUnits])
+
   const isAllUnitsSelected =
-    units.length > 0 && selectedUnitIds.length === units.length
+    authorizedUnits.length > 0 &&
+    selectedUnitIds.length === authorizedUnits.length &&
+    hasStakeWideReadAccess
 
   // Activity Selection State
   const [selectedActivityIds, setSelectedActivityIds] = useState<string[]>([])
@@ -144,6 +193,9 @@ export const GatheringPlaceMonthlyReportWorkspace: React.FC<
   const [selectedAdjustmentIds, setSelectedAdjustmentIds] = useState<string[]>([])
   const [adjustmentActionComment, setAdjustmentActionComment] = useState('')
   const [isReviewingAdjustments, setIsReviewingAdjustments] = useState(false)
+  const [isCorrectionModalOpen, setIsCorrectionModalOpen] = useState(false)
+  const [correctionsList, setCorrectionsList] = useState<AttendanceCorrectionRecord[]>([])
+  const [_isLoadingCorrections, setIsLoadingCorrections] = useState(false)
 
   // Live data state with DB fetch fallback
   const [liveAttendanceRecords, setLiveAttendanceRecords] = useState<AttendanceRecord[]>(attendanceRecords)
@@ -152,7 +204,14 @@ export const GatheringPlaceMonthlyReportWorkspace: React.FC<
   const [isLoadingMonthData, setIsLoadingMonthData] = useState<boolean>(false)
   const [monthDataError, setMonthDataError] = useState<string | null>(null)
 
-  const reloadMonthData = async (yr: number, mo: number) => {
+  const reloadMonthData = async (
+    yr: number,
+    mo: number
+  ): Promise<{
+    sessions: ActivitySession[]
+    attendanceRecords: AttendanceRecord[]
+    sessionVisitors: SessionVisitor[]
+  } | null> => {
     setIsLoadingMonthData(true)
     setMonthDataError(null)
     try {
@@ -160,8 +219,10 @@ export const GatheringPlaceMonthlyReportWorkspace: React.FC<
       setLiveSessions(res.sessions)
       setLiveAttendanceRecords(res.attendanceRecords)
       setLiveSessionVisitors(res.sessionVisitors)
+      return res
     } catch (err: any) {
       setMonthDataError(err.message || 'Failed to load month attendance data from database.')
+      return null
     } finally {
       setIsLoadingMonthData(false)
     }
@@ -212,21 +273,20 @@ export const GatheringPlaceMonthlyReportWorkspace: React.FC<
   // Derive Stake YSA Leaders list for selector:
   // Strictly stake_presidency or ysa_leader.
   // system_admin is EXCLUDED unless they also hold stake_presidency or ysa_leader.
+  // Combines usersList and active stake_leader_signatures without equating generator with signatory.
   const availableLeaders = useMemo(() => {
-    const list = usersList.filter(
-      (u) => u.roles.includes('ysa_leader') || u.roles.includes('stake_presidency')
-    )
-    if (list.length > 0) {
-      return list
-    }
-    // Fallback when usersList is restricted by RLS (e.g. for Stake Clerk who cannot query all user profiles):
-    // Active signatories from stake_leader_signatures (which Clerks have permission to read under Migration 16)
-    if (signatures.length > 0) {
-      return signatures
-        .filter((s) => s.isActive)
-        .map((s) => {
+    const byId = new Map<string, UserProfile>()
+
+    usersList
+      .filter((u) => u.roles.includes('ysa_leader') || u.roles.includes('stake_presidency'))
+      .forEach((u) => byId.set(u.id, u))
+
+    signatures
+      .filter((s) => s.isActive)
+      .forEach((s) => {
+        if (!byId.has(s.userId)) {
           const fallbackRoles: AppRole[] = ['ysa_leader']
-          return {
+          byId.set(s.userId, {
             id: s.userId,
             fullName: s.fullName,
             email: '',
@@ -234,13 +294,19 @@ export const GatheringPlaceMonthlyReportWorkspace: React.FC<
             roles: fallbackRoles,
             accountStatus: 'active' as const,
             createdAt: s.createdAt
-          }
-        })
+          })
+        }
+      })
+
+    if (
+      user &&
+      (user.roles.includes('ysa_leader') || user.roles.includes('stake_presidency')) &&
+      !byId.has(user.id)
+    ) {
+      byId.set(user.id, user)
     }
-    if (user && (user.roles.includes('ysa_leader') || user.roles.includes('stake_presidency'))) {
-      return [user]
-    }
-    return []
+
+    return Array.from(byId.values())
   }, [usersList, signatures, user])
 
   // Load signatures and past reports
@@ -254,12 +320,8 @@ export const GatheringPlaceMonthlyReportWorkspace: React.FC<
         setSelectedLeaderId(activeSigs[0].userId)
       } else if (sigs.length > 0 && !selectedLeaderId) {
         setSelectedLeaderId(sigs[0].userId)
-      } else if (!selectedLeaderId && user) {
-        if (user.roles.includes('stake_presidency') || user.roles.includes('ysa_leader')) {
-          setSelectedLeaderId(user.id)
-        } else if (availableLeaders.length > 0) {
-          setSelectedLeaderId(availableLeaders[0].id)
-        }
+      } else if (!selectedLeaderId && availableLeaders.length > 0) {
+        setSelectedLeaderId(availableLeaders[0].id)
       }
 
       const list = await gatheringPlaceReportService.listReports(user)
@@ -281,9 +343,22 @@ export const GatheringPlaceMonthlyReportWorkspace: React.FC<
     }
   }
 
+  const loadCorrections = async () => {
+    setIsLoadingCorrections(true)
+    try {
+      const list = await attendanceCorrectionService.listCorrections()
+      setCorrectionsList(list)
+    } catch {
+      // Non-blocking
+    } finally {
+      setIsLoadingCorrections(false)
+    }
+  }
+
   useEffect(() => {
     loadSignaturesAndReports()
     loadAdjustments()
+    loadCorrections()
   }, [user])
 
   const handleReviewAdjustments = async (action: 'approve' | 'reject') => {
@@ -320,7 +395,10 @@ export const GatheringPlaceMonthlyReportWorkspace: React.FC<
     if (!user) return
     setFeedbackMessage(null)
 
-    await reloadMonthData(oldReport.reportingYear, oldReport.reportingMonth)
+    const freshData = await reloadMonthData(oldReport.reportingYear, oldReport.reportingMonth)
+    const sessionsToUse = freshData?.sessions || liveSessions
+    const recordsToUse = freshData?.attendanceRecords || liveAttendanceRecords
+    const visitorsToUse = freshData?.sessionVisitors || liveSessionVisitors
 
     const revisedSnapshot = gatheringPlaceReportService.buildReportSnapshot({
       year: oldReport.reportingYear,
@@ -328,14 +406,15 @@ export const GatheringPlaceMonthlyReportWorkspace: React.FC<
       monthName: oldReport.monthName,
       units,
       activities,
-      sessions: liveSessions,
-      attendanceRecords: liveAttendanceRecords,
-      sessionVisitors: liveSessionVisitors,
+      sessions: sessionsToUse,
+      attendanceRecords: recordsToUse,
+      sessionVisitors: visitorsToUse,
       members,
       criteria: oldReport.filterCriteria,
       selectedLeader: resolvedLeaderSnapshot,
       generatedBy: user,
-      existingVersion: oldReport.version
+      existingVersion: oldReport.version,
+      parentReportId: oldReport.id
     })
 
     try {
@@ -347,12 +426,65 @@ export const GatheringPlaceMonthlyReportWorkspace: React.FC<
       loadSignaturesAndReports()
       setFeedbackMessage({
         type: 'success',
-        text: `Revised Report (v${persisted.version}) generated successfully!`
+        text:
+          persisted.status === 'approved'
+            ? `Revised Report (v${persisted.version}) generated and approved. Previous v${oldReport.version} remains archived as an immutable snapshot.`
+            : `Revised Report (v${persisted.version}) submitted for Stake President approval. Previous v${oldReport.version} remains preserved as an immutable snapshot.`
       })
     } catch (err: any) {
       setFeedbackMessage({
         type: 'error',
         text: err.message || 'Failed to generate revised report.'
+      })
+    }
+  }
+
+  const handleResubmitUnapprovedReport = async (existingReport: GatheringPlaceMonthlyReport) => {
+    if (!user || existingReport.status === 'approved') return
+    setFeedbackMessage(null)
+
+    const freshData = await reloadMonthData(selectedYear, selectedMonth)
+    const sessionsToUse = freshData?.sessions || liveSessions
+    const recordsToUse = freshData?.attendanceRecords || liveAttendanceRecords
+    const visitorsToUse = freshData?.sessionVisitors || liveSessionVisitors
+
+    const updatedSnapshot = gatheringPlaceReportService.buildReportSnapshot({
+      year: selectedYear,
+      month: selectedMonth,
+      monthName: MONTH_NAMES[selectedMonth - 1],
+      units,
+      activities,
+      sessions: sessionsToUse,
+      attendanceRecords: recordsToUse,
+      sessionVisitors: visitorsToUse,
+      members,
+      criteria: currentCriteria,
+      selectedLeader: resolvedLeaderSnapshot,
+      generatedBy: user,
+      existingVersion: existingReport.version,
+      parentReportId: existingReport.parentReportId || null
+    })
+
+    try {
+      const regenerated = await gatheringPlaceReportService.regenerateReport(
+        existingReport,
+        updatedSnapshot,
+        user,
+        'Revised and resubmitted per review feedback.'
+      )
+      setActiveReport(regenerated)
+      loadSignaturesAndReports()
+      setFeedbackMessage({
+        type: 'success',
+        text:
+          regenerated.status === 'approved'
+            ? `Report v${regenerated.version} updated and approved.`
+            : `Report v${regenerated.version} updated and resubmitted for Stake President approval.`
+      })
+    } catch (err: any) {
+      setFeedbackMessage({
+        type: 'error',
+        text: err.message || 'Failed to resubmit report.'
       })
     }
   }
@@ -380,12 +512,14 @@ export const GatheringPlaceMonthlyReportWorkspace: React.FC<
   // Derived Title
   const derivedReportTitle = `${MONTH_NAMES[selectedMonth - 1]} ${selectedYear} Gathering Place Monthly Report`
 
-  // Toggle All Units
+  // Toggle All Units (strictly within authorizedUnits)
   const handleToggleAllUnits = () => {
-    if (isAllUnitsSelected) {
+    const allAuthorizedSelected =
+      authorizedUnits.length > 0 && selectedUnitIds.length === authorizedUnits.length
+    if (allAuthorizedSelected) {
       setSelectedUnitIds([])
     } else {
-      setSelectedUnitIds(units.map((u) => u.id))
+      setSelectedUnitIds(authorizedUnits.map((u) => u.id))
     }
   }
 
@@ -592,6 +726,13 @@ export const GatheringPlaceMonthlyReportWorkspace: React.FC<
       { key: 'classGroupDisplay', label: 'Class/Group' },
       { key: 'totalVisits', label: 'Total Visits' }
     ]
+    const rawItems = viewUnitFilter
+      ? (activeReport.items || []).filter(
+          (i) => i.unitId === viewUnitFilter || i.unitName === viewUnitFilter
+        )
+      : activeReport.items || []
+    const items = normalizeReportItemsByUnit(rawItems)
+
     const metadata = {
       title: activeReport.reportTitle,
       subtitle: `EXPECTED VISIT FOR THE MONTH FOR EACH YA IS ${activeReport.expectedVisitsPerYa}`,
@@ -602,14 +743,9 @@ export const GatheringPlaceMonthlyReportWorkspace: React.FC<
         (activeReport.unitIds.length === units.length
           ? 'All 8 Stake Units (Abeokuta, Nigeria, Obantoko Stake)'
           : `${activeReport.unitIds.length} Units (Abeokuta, Nigeria, Obantoko Stake)`),
-      totalRecords: (activeReport.items || []).length,
-      uniqueAttendees: (activeReport.items || []).length
+      totalRecords: items.length,
+      uniqueAttendees: items.length
     }
-    const items = viewUnitFilter
-      ? (activeReport.items || []).filter(
-          (i) => i.unitId === viewUnitFilter || i.unitName === viewUnitFilter
-        )
-      : activeReport.items || []
 
     if (format === 'xlsx') {
       exportToXlsxAdvanced(filename, metadata, columns, items as any)
@@ -645,6 +781,27 @@ export const GatheringPlaceMonthlyReportWorkspace: React.FC<
           onAdjustmentApplied={() => {
             reloadMonthData(selectedYear, selectedMonth)
             loadAdjustments()
+            loadSignaturesAndReports()
+          }}
+        />
+      )}
+
+      {/* Consent-Based Attendance Correction Modal */}
+      {user && (
+        <AttendanceCorrectionModal
+          isOpen={isCorrectionModalOpen}
+          onClose={() => setIsCorrectionModalOpen(false)}
+          currentUser={user}
+          canOverride={canOverrideAttendanceCorrection}
+          allowedUnitIds={reportUnitFilter}
+          units={units}
+          sessions={liveSessions}
+          attendanceRecords={liveAttendanceRecords}
+          sessionVisitors={liveSessionVisitors}
+          members={members}
+          onCompleted={() => {
+            reloadMonthData(selectedYear, selectedMonth)
+            loadCorrections()
             loadSignaturesAndReports()
           }}
         />
@@ -757,24 +914,32 @@ export const GatheringPlaceMonthlyReportWorkspace: React.FC<
             <Clock className="w-3.5 h-3.5" />
             <span>Past Reports ({reportsList.length})</span>
           </button>
-          <button
-            onClick={() => setActiveTab('adjustments')}
-            className={`px-3.5 py-2 rounded-xl text-xs font-semibold transition cursor-pointer flex items-center space-x-1.5 ${
-              activeTab === 'adjustments'
-                ? 'bg-emerald-600 text-white shadow-md shadow-emerald-900/40'
-                : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
-            }`}
-          >
-            <Zap className="w-3.5 h-3.5" />
-            <span>
-              Adjustments
-              {adjustmentsList.filter((a) => a.status === 'pending_approval').length > 0 && (
-                <span className="ml-1.5 px-1.5 py-0.2 rounded-full text-[10px] bg-amber-500 text-slate-950 font-bold">
-                  {adjustmentsList.filter((a) => a.status === 'pending_approval').length}
-                </span>
-              )}
-            </span>
-          </button>
+          {(canInitiateAttendanceAdjustment ||
+            canApproveAttendanceAdjustment ||
+            isStakeLeader ||
+            canInitiateAttendanceCorrection) && (
+            <button
+              onClick={() => setActiveTab('adjustments')}
+              className={`px-3.5 py-2 rounded-xl text-xs font-semibold transition cursor-pointer flex items-center space-x-1.5 ${
+                activeTab === 'adjustments'
+                  ? 'bg-emerald-600 text-white shadow-md shadow-emerald-900/40'
+                  : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+              }`}
+            >
+              <Zap className="w-3.5 h-3.5" />
+              <span>
+                Adjustments &amp; Corrections
+                {adjustmentsList.filter((a) => a.status === 'pending_approval').length +
+                  correctionsList.filter((c) => c.status === 'pending_consent').length >
+                  0 && (
+                  <span className="ml-1.5 px-1.5 py-0.2 rounded-full text-[10px] bg-amber-500 text-slate-950 font-bold">
+                    {adjustmentsList.filter((a) => a.status === 'pending_approval').length +
+                      correctionsList.filter((c) => c.status === 'pending_consent').length}
+                  </span>
+                )}
+              </span>
+            </button>
+          )}
         </div>
       </div>
 
@@ -865,40 +1030,48 @@ export const GatheringPlaceMonthlyReportWorkspace: React.FC<
               <div className="bg-slate-950/60 border border-slate-800/80 rounded-xl p-4 space-y-3">
                 <div className="flex items-center justify-between">
                   <label className="block text-xs font-bold text-slate-200">
-                    B. Units to Include ({selectedUnitIds.length} / {units.length})
+                    B. Units to Include ({selectedUnitIds.length} / {authorizedUnits.length})
                   </label>
-                  <button
-                    type="button"
-                    onClick={handleToggleAllUnits}
-                    className="text-[11px] text-emerald-400 hover:underline font-semibold"
-                  >
-                    {isAllUnitsSelected ? 'Deselect All' : 'Select All Units'}
-                  </button>
+                  {authorizedUnits.length > 1 && (
+                    <button
+                      type="button"
+                      onClick={handleToggleAllUnits}
+                      className="text-[11px] text-emerald-400 hover:underline font-semibold"
+                    >
+                      {selectedUnitIds.length === authorizedUnits.length ? 'Deselect All' : 'Select All Authorized'}
+                    </button>
+                  )}
                 </div>
-                <div className="grid grid-cols-2 gap-1.5 max-h-36 overflow-y-auto pr-1">
-                  {units.map((unit) => {
-                    const isSelected = selectedUnitIds.includes(unit.id)
-                    return (
-                      <button
-                        key={unit.id}
-                        type="button"
-                        onClick={() => handleToggleUnit(unit.id)}
-                        className={`px-2 py-1.5 rounded-lg text-[11px] font-medium text-left transition flex items-center space-x-1.5 cursor-pointer ${
-                          isSelected
-                            ? 'bg-emerald-950 border border-emerald-700 text-emerald-200'
-                            : 'bg-slate-900 border border-slate-800 text-slate-400 hover:text-slate-200'
-                        }`}
-                      >
-                        {isSelected ? (
-                          <CheckSquare className="w-3.5 h-3.5 text-emerald-400 flex-shrink-0" />
-                        ) : (
-                          <Square className="w-3.5 h-3.5 text-slate-600 flex-shrink-0" />
-                        )}
-                        <span className="truncate">{unit.unitName}</span>
-                      </button>
-                    )
-                  })}
-                </div>
+                {authorizedUnits.length === 0 ? (
+                  <div className="p-3 bg-amber-950/60 border border-amber-700/70 rounded-lg text-[11px] text-amber-200">
+                    Fail-closed scope: Your YSA Leader account has no assigned units and no explicit stake-wide authorization. Contact a System Administrator to assign unit scope.
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-2 gap-1.5 max-h-36 overflow-y-auto pr-1">
+                    {authorizedUnits.map((unit) => {
+                      const isSelected = selectedUnitIds.includes(unit.id)
+                      return (
+                        <button
+                          key={unit.id}
+                          type="button"
+                          onClick={() => handleToggleUnit(unit.id)}
+                          className={`px-2 py-1.5 rounded-lg text-[11px] font-medium text-left transition flex items-center space-x-1.5 cursor-pointer ${
+                            isSelected
+                              ? 'bg-emerald-950 border border-emerald-700 text-emerald-200'
+                              : 'bg-slate-900 border border-slate-800 text-slate-400 hover:text-slate-200'
+                          }`}
+                        >
+                          {isSelected ? (
+                            <CheckSquare className="w-3.5 h-3.5 text-emerald-400 flex-shrink-0" />
+                          ) : (
+                            <Square className="w-3.5 h-3.5 text-slate-600 flex-shrink-0" />
+                          )}
+                          <span className="truncate">{unit.unitName}</span>
+                        </button>
+                      )
+                    })}
+                  </div>
+                )}
               </div>
 
               {/* Section F: Stake YSA Leader & E-Signature */}
@@ -1414,7 +1587,8 @@ export const GatheringPlaceMonthlyReportWorkspace: React.FC<
               <button
                 type="button"
                 onClick={handleGenerateReport}
-                className="px-6 py-2.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-bold transition shadow-lg shadow-emerald-950 cursor-pointer flex items-center space-x-2 flex-shrink-0"
+                disabled={!canGenerateGatheringPlaceReport || authorizedUnits.length === 0 || selectedUnitIds.length === 0}
+                className="px-6 py-2.5 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 disabled:cursor-not-allowed text-white rounded-xl text-xs font-bold transition shadow-lg shadow-emerald-950 cursor-pointer flex items-center space-x-2 flex-shrink-0"
               >
                 <FileCheck2 className="w-4 h-4" />
                 <span>Generate & Preview Report</span>
@@ -1565,13 +1739,55 @@ export const GatheringPlaceMonthlyReportWorkspace: React.FC<
                 </div>
               </div>
 
-              {/* Notice Banner if Unapproved */}
-              {activeReport.status !== 'approved' && (
+              {/* Notice Banners for Unapproved Report States */}
+              {activeReport.status === 'generated_pending_approval' && (
                 <div className="p-3 bg-amber-950/40 border border-amber-800/80 rounded-xl flex items-center space-x-3 text-xs text-amber-300">
                   <AlertCircle className="w-4 h-4 flex-shrink-0 text-amber-400" />
                   <span>
                     <strong>Pending Approval:</strong> This report is pending review and approval by the Stake President or System Administrator. Printing, downloading, and unit-leader distribution are locked until approved.
                   </span>
+                </div>
+              )}
+
+              {activeReport.status === 'correction_requested' && (
+                <div className="p-4 bg-amber-950/60 border border-amber-600 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-amber-200">
+                  <div className="flex items-start space-x-3">
+                    <RotateCcw className="w-4 h-4 flex-shrink-0 text-amber-400 mt-0.5" />
+                    <div>
+                      <strong className="text-amber-300 block">Corrections Requested by Reviewer</strong>
+                      <span>{activeReport.correctionComment || 'Please update the configuration or attendance data and resubmit for approval.'}</span>
+                    </div>
+                  </div>
+                  {canGenerateGatheringPlaceReport && (
+                    <button
+                      type="button"
+                      onClick={() => handleResubmitUnapprovedReport(activeReport)}
+                      className="px-4 py-2 bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold rounded-xl text-xs transition flex-shrink-0 cursor-pointer"
+                    >
+                      Revise & Resubmit
+                    </button>
+                  )}
+                </div>
+              )}
+
+              {activeReport.status === 'disapproved' && (
+                <div className="p-4 bg-red-950/60 border border-red-700 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-red-200">
+                  <div className="flex items-start space-x-3">
+                    <XCircle className="w-4 h-4 flex-shrink-0 text-red-400 mt-0.5" />
+                    <div>
+                      <strong className="text-red-300 block">Report Disapproved — Official Download & Distribution Locked</strong>
+                      <span>Reason: {activeReport.disapprovalReason || 'No reason provided.'}</span>
+                    </div>
+                  </div>
+                  {canGenerateGatheringPlaceReport && (
+                    <button
+                      type="button"
+                      onClick={() => handleResubmitUnapprovedReport(activeReport)}
+                      className="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-white font-bold rounded-xl text-xs transition flex-shrink-0 cursor-pointer border border-slate-700"
+                    >
+                      Revise & Resubmit
+                    </button>
+                  )}
                 </div>
               )}
 
@@ -1697,6 +1913,8 @@ export const GatheringPlaceMonthlyReportWorkspace: React.FC<
       {/* Main Tab 3: Attendance Adjustments & Corrections */}
       {activeTab === 'adjustments' && (
         <div className="space-y-6">
+          {(canInitiateAttendanceAdjustment || canApproveAttendanceAdjustment || isStakeLeader) && (
+            <>
           {/* Header Bar */}
           <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 shadow-xl flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
             <div>
@@ -1708,14 +1926,16 @@ export const GatheringPlaceMonthlyReportWorkspace: React.FC<
                 Non-destructive manual adjustments. Historical attendance records are void-stamped and preserved.
               </p>
             </div>
-            <button
-              type="button"
-              onClick={() => setIsAdjustmentModalOpen(true)}
-              className="px-4 py-2 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-bold transition flex items-center gap-2 shadow-lg shadow-indigo-950 cursor-pointer"
-            >
-              <Zap className="w-4 h-4" />
-              <span>Initiate Attendance Adjustment</span>
-            </button>
+            {canInitiateAttendanceAdjustment && (
+              <button
+                type="button"
+                onClick={() => setIsAdjustmentModalOpen(true)}
+                className="px-4 py-2 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-bold transition flex items-center gap-2 shadow-lg shadow-indigo-950 cursor-pointer"
+              >
+                <Zap className="w-4 h-4" />
+                <span>Initiate Attendance Adjustment</span>
+              </button>
+            )}
           </div>
 
           {/* Pending Approval Queue */}
@@ -1924,6 +2144,250 @@ export const GatheringPlaceMonthlyReportWorkspace: React.FC<
               </div>
             )}
           </div>
+            </>
+          )}
+
+          {/* Consent-Based Attendance Corrections & Admin Overrides */}
+          {canInitiateAttendanceCorrection && (
+            <div className="space-y-6 pt-2">
+              <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 shadow-xl flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
+                <div>
+                  <h3 className="text-sm font-bold text-white flex items-center space-x-2">
+                    <UserCheck className="w-4 h-4 text-emerald-400" />
+                    <span>Consent-Based Attendance Corrections &amp; Admin Overrides</span>
+                  </h3>
+                  <p className="text-xs text-slate-400 mt-1">
+                    Correct wrongly attributed participant names, Ward/Branch assignments, or
+                    member/non-member status. Requires independent participant OTP verification
+                    unless executed as an audited System Administrator override.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setIsCorrectionModalOpen(true)}
+                  className="px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-bold transition flex items-center gap-2 shadow-lg shadow-emerald-950 cursor-pointer shrink-0"
+                >
+                  <UserCheck className="w-4 h-4" />
+                  <span>Propose Attendance Correction</span>
+                </button>
+              </div>
+
+              {/* Pending Participant Consent Queue */}
+              <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 shadow-xl space-y-4">
+                <div className="border-b border-slate-800 pb-3">
+                  <h4 className="text-xs font-bold text-slate-200 uppercase tracking-wider">
+                    Pending Participant Consent Requests (
+                    {correctionsList.filter((c) => c.status === 'pending_consent').length})
+                  </h4>
+                </div>
+                {correctionsList.filter((c) => c.status === 'pending_consent').length === 0 ? (
+                  <div className="p-6 text-center text-xs text-slate-500 italic">
+                    No attendance corrections awaiting participant consent.
+                  </div>
+                ) : (
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-xs text-left text-slate-300">
+                      <thead className="bg-slate-950/60 text-slate-400 uppercase text-[10px]">
+                        <tr>
+                          <th className="p-3">Participant</th>
+                          <th className="p-3">Change</th>
+                          <th className="p-3">Verification Channel</th>
+                          <th className="p-3">Reason</th>
+                          <th className="p-3">Expires</th>
+                          <th className="p-3 text-right">Actions</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-800">
+                        {correctionsList
+                          .filter((c) => c.status === 'pending_consent')
+                          .map((corr) => (
+                            <tr key={corr.id} className="hover:bg-slate-800/40">
+                              <td className="p-3 font-semibold text-white">
+                                {corr.oldValues.attendeeName || 'Participant'}
+                                <div className="text-[10px] text-slate-400 font-normal">
+                                  {corr.sessionTitle} ({corr.sessionDate})
+                                </div>
+                              </td>
+                              <td className="p-3">
+                                <span className="capitalize text-indigo-300 font-semibold">
+                                  {corr.correctionType.replace('_', ' ')}
+                                </span>
+                                <div className="text-[11px] text-slate-400">
+                                  {corr.oldValues.unitName || '—'} &rarr;{' '}
+                                  <span className="text-emerald-300">
+                                    {corr.newValues.attendeeName !== corr.oldValues.attendeeName
+                                      ? `${corr.newValues.attendeeName} / `
+                                      : ''}
+                                    {corr.newValues.unitName || '—'} (
+                                    {corr.newValues.classification === 'non_member'
+                                      ? 'Non-Member'
+                                      : 'Member'}
+                                    )
+                                  </span>
+                                </div>
+                              </td>
+                              <td className="p-3 font-mono text-[11px]">
+                                {corr.verificationChannel === 'unverified' ? (
+                                  <span className="text-amber-400">Unverified (No Contact)</span>
+                                ) : (
+                                  <span className="text-emerald-300">
+                                    {corr.verificationChannel}: {corr.verifiedContactMasked}{' '}
+                                    {corr.channelOtpDispatchedAt ? '(OTP Sent)' : '(OTP Not Sent)'}
+                                  </span>
+                                )}
+                              </td>
+                              <td className="p-3 text-slate-400 max-w-xs truncate" title={corr.reason}>
+                                {corr.reason}
+                              </td>
+                              <td className="p-3 font-mono text-[11px] text-slate-400">
+                                {corr.consentExpiresAt
+                                  ? new Date(corr.consentExpiresAt).toLocaleString('en-GB')
+                                  : '—'}
+                              </td>
+                              <td className="p-3 text-right space-x-1.5 whitespace-nowrap">
+                                {corr.verificationChannel !== 'unverified' && (
+                                  <button
+                                    type="button"
+                                    onClick={async () => {
+                                      setFeedbackMessage(null)
+                                      try {
+                                        const res =
+                                          await attendanceCorrectionService.dispatchVerificationOtp(
+                                            corr.id
+                                          )
+                                        setFeedbackMessage({
+                                          type: res.dispatched ? 'success' : 'error',
+                                          text: res.dispatched
+                                            ? `Verification OTP sent to ${res.maskedContact}.`
+                                            : res.error || 'OTP dispatch failed.'
+                                        })
+                                        loadCorrections()
+                                      } catch (err: any) {
+                                        setFeedbackMessage({
+                                          type: 'error',
+                                          text: err.message || 'Unable to send OTP.'
+                                        })
+                                      }
+                                    }}
+                                    className="px-2.5 py-1 bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg text-[11px] font-semibold inline-flex items-center space-x-1"
+                                  >
+                                    <Send className="w-3 h-3" />
+                                    <span>Send OTP</span>
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={async () => {
+                                    setFeedbackMessage(null)
+                                    try {
+                                      await attendanceCorrectionService.cancelCorrectionRequest(
+                                        corr.id,
+                                        'Cancelled from leadership queue'
+                                      )
+                                      loadCorrections()
+                                      setFeedbackMessage({
+                                        type: 'success',
+                                        text: 'Pending correction request cancelled.'
+                                      })
+                                    } catch (err: any) {
+                                      setFeedbackMessage({
+                                        type: 'error',
+                                        text: err.message || 'Failed to cancel request.'
+                                      })
+                                    }
+                                  }}
+                                  className="px-2.5 py-1 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-lg text-[11px] font-semibold"
+                                >
+                                  Cancel
+                                </button>
+                              </td>
+                            </tr>
+                          ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+
+              {/* Correction History */}
+              <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 shadow-xl space-y-4">
+                <div className="border-b border-slate-800 pb-3">
+                  <h4 className="text-xs font-bold text-slate-200 uppercase tracking-wider">
+                    Correction Audit History (
+                    {correctionsList.filter((c) => c.status !== 'pending_consent').length})
+                  </h4>
+                </div>
+                {correctionsList.filter((c) => c.status !== 'pending_consent').length === 0 ? (
+                  <div className="p-6 text-center text-xs text-slate-500 italic">
+                    No historical attendance corrections recorded.
+                  </div>
+                ) : (
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-xs text-left text-slate-300">
+                      <thead className="bg-slate-950/60 text-slate-400 uppercase text-[10px]">
+                        <tr>
+                          <th className="p-3">Participant / Change</th>
+                          <th className="p-3">Status</th>
+                          <th className="p-3">Evidence / Override</th>
+                          <th className="p-3">Reason</th>
+                          <th className="p-3">Requested By</th>
+                          <th className="p-3">Completed</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-800">
+                        {correctionsList
+                          .filter((c) => c.status !== 'pending_consent')
+                          .map((corr) => (
+                            <tr key={corr.id} className="hover:bg-slate-800/40">
+                              <td className="p-3">
+                                <div className="font-semibold text-white">
+                                  {corr.oldValues.attendeeName} &rarr;{' '}
+                                  {corr.newValues.attendeeName}
+                                </div>
+                                <div className="text-[11px] text-slate-400">
+                                  {corr.oldValues.unitName} &rarr; {corr.newValues.unitName}
+                                </div>
+                              </td>
+                              <td className="p-3">
+                                <span
+                                  className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase border ${
+                                    corr.status === 'applied'
+                                      ? 'bg-emerald-950 border-emerald-600 text-emerald-300'
+                                      : corr.status === 'applied_admin_override'
+                                      ? 'bg-amber-950 border-amber-600 text-amber-300'
+                                      : 'bg-rose-950 border-rose-600 text-rose-300'
+                                  }`}
+                                >
+                                  {corr.status}
+                                </span>
+                              </td>
+                              <td className="p-3 text-[11px] text-slate-300">
+                                {corr.isAdminOverride
+                                  ? 'Administrator Override'
+                                  : corr.participantResponse
+                                  ? `Participant ${corr.participantResponse} (${corr.verificationChannel})`
+                                  : '—'}
+                              </td>
+                              <td className="p-3 text-slate-400 max-w-xs truncate" title={corr.reason}>
+                                {corr.reason}
+                              </td>
+                              <td className="p-3 text-slate-400">{corr.requestedByName}</td>
+                              <td className="p-3 font-mono text-[11px] text-slate-400">
+                                {corr.appliedAt
+                                  ? new Date(corr.appliedAt).toLocaleDateString('en-GB')
+                                  : corr.consentedAt
+                                  ? new Date(corr.consentedAt).toLocaleDateString('en-GB')
+                                  : new Date(corr.updatedAt).toLocaleDateString('en-GB')}
+                              </td>
+                            </tr>
+                          ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
         </div>
       )}
     </div>

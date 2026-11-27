@@ -136,8 +136,66 @@ export function calculateExpectedVisits(
 }
 
 /**
+ * Deterministically groups report items by unit (alphabetically by unitName),
+ * sorts participants alphabetically within each unit, and restarts serialNumber at 1
+ * for every unit. Preserves all visit counts, classes, and session IDs unchanged.
+ */
+export function normalizeReportItemsByUnit(
+  items: GatheringPlaceReportItem[]
+): GatheringPlaceReportItem[] {
+  if (!items || items.length === 0) return []
+
+  const unitGroups = new Map<
+    string,
+    { unitId: string; unitName: string; items: GatheringPlaceReportItem[] }
+  >()
+
+  for (const item of items) {
+    const cleanUnitName = (item.unitName || 'Unassigned Unit').trim()
+    const unitKey = item.unitId || cleanUnitName.toLowerCase()
+    let group = unitGroups.get(unitKey)
+    if (!group) {
+      group = {
+        unitId: item.unitId || '',
+        unitName: cleanUnitName,
+        items: []
+      }
+      unitGroups.set(unitKey, group)
+    }
+    group.items.push(item)
+  }
+
+  const sortedGroups = Array.from(unitGroups.values()).sort((a, b) => {
+    const byName = a.unitName.localeCompare(b.unitName, undefined, { sensitivity: 'base' })
+    if (byName !== 0) return byName
+    return a.unitId.localeCompare(b.unitId)
+  })
+
+  const normalized: GatheringPlaceReportItem[] = []
+  for (const group of sortedGroups) {
+    const sortedItems = [...group.items].sort((a, b) => {
+      const byName = a.attendeeName.localeCompare(b.attendeeName, undefined, {
+        sensitivity: 'base'
+      })
+      if (byName !== 0) return byName
+      return (a.memberId || '').localeCompare(b.memberId || '')
+    })
+
+    sortedItems.forEach((item, idx) => {
+      normalized.push({
+        ...item,
+        serialNumber: idx + 1
+      })
+    })
+  }
+
+  return normalized
+}
+
+/**
  * Calculates distinct visits and attended classes/groups per participant.
- * Enforces stable participant identity, duplicate exclusion, unit scope, and minimum threshold.
+ * Enforces stable participant identity, duplicate exclusion, unit scope, minimum threshold,
+ * and deterministic per-unit serial numbering starting at 1 for each unit.
  */
 export function calculateParticipantVisits(
   params: ParticipantCalculationParams
@@ -238,9 +296,10 @@ export function calculateParticipantVisits(
     })
   }
 
-  // 2. Process visitors if enabled
+  // 2. Process visitors if enabled (exclude voided/corrected rows)
   if (memberClassification !== 'members_only') {
     sessionVisitors.forEach((vis) => {
+      if (vis.isVoided) return
       if (!vis.sessionId || !eligibleSessionMap.has(vis.sessionId)) return
 
       const session = eligibleSessionMap.get(vis.sessionId)!
@@ -286,30 +345,27 @@ export function calculateParticipantVisits(
   // 3. Filter by minimum threshold and query
   const cleanQuery = searchQuery.toLowerCase().trim()
 
-  const items: GatheringPlaceReportItem[] = []
-  let serial = 1
+  const rawItems: GatheringPlaceReportItem[] = []
 
-  const sortedAggregates = Array.from(aggregates.values())
-    .filter((agg) => {
-      const totalVisits = agg.attendedSessionIds.size
-      if (totalVisits < minimumVisitThreshold) {
-        return false
-      }
-      if (cleanQuery) {
-        const nameMatch = agg.attendeeName.toLowerCase().includes(cleanQuery)
-        const unitMatch = agg.unitName.toLowerCase().includes(cleanQuery)
-        if (!nameMatch && !unitMatch) return false
-      }
-      return true
-    })
-    .sort((a, b) => a.attendeeName.localeCompare(b.attendeeName))
+  const filteredAggregates = Array.from(aggregates.values()).filter((agg) => {
+    const totalVisits = agg.attendedSessionIds.size
+    if (totalVisits < minimumVisitThreshold) {
+      return false
+    }
+    if (cleanQuery) {
+      const nameMatch = agg.attendeeName.toLowerCase().includes(cleanQuery)
+      const unitMatch = agg.unitName.toLowerCase().includes(cleanQuery)
+      if (!nameMatch && !unitMatch) return false
+    }
+    return true
+  })
 
-  sortedAggregates.forEach((agg) => {
+  filteredAggregates.forEach((agg) => {
     const classList = Array.from(agg.attendedClasses).sort((a, b) => a.localeCompare(b))
     const classGroupDisplay = classList.join(', ') || 'Gathering Place'
 
-    items.push({
-      serialNumber: serial++,
+    rawItems.push({
+      serialNumber: 1,
       memberId: agg.memberId,
       attendeeName: agg.attendeeName,
       unitId: agg.unitId,
@@ -320,7 +376,7 @@ export function calculateParticipantVisits(
     })
   })
 
-  return items
+  return normalizeReportItemsByUnit(rawItems)
 }
 
 export interface AttendanceReconciliationMetrics {
@@ -484,6 +540,7 @@ export const gatheringPlaceReportService = {
   calculateExpectedVisits,
   calculateParticipantVisits,
   calculateAttendanceDistribution,
+  normalizeReportItemsByUnit,
 
   /**
    * Fetches real month attendance records, visitors, and sessions from database.
@@ -647,14 +704,25 @@ export const gatheringPlaceReportService = {
       console.warn('Non-blocking: could not cross-check attendance adjustments:', adjErr)
     }
 
-    // 5. Fetch visitors for the sessions
-    const { data: rawVisitors, error: visitorsErr } = await supabase
+    // 5. Fetch visitors for the sessions (graceful fallback if Migration 19 void columns not yet applied)
+    let rawVisitors: any[] | null = null
+    const { data: visitorsData, error: visitorsErr } = await supabase
       .from('session_visitors')
-      .select('id, session_id, full_name, contact_phone, is_church_member, inviting_unit_id, selected_class, created_at')
+      .select('id, session_id, full_name, contact_phone, is_church_member, inviting_unit_id, selected_class, is_voided, voided_at, void_reason, correction_id, created_at')
       .in('session_id', sessionIds)
 
     if (visitorsErr) {
-      throw new Error(`Failed to fetch session visitors: ${visitorsErr.message}`)
+      const { data: fallbackVisitors, error: fallbackErr } = await supabase
+        .from('session_visitors')
+        .select('id, session_id, full_name, contact_phone, is_church_member, inviting_unit_id, selected_class, created_at')
+        .in('session_id', sessionIds)
+
+      if (fallbackErr) {
+        throw new Error(`Failed to fetch session visitors: ${fallbackErr.message}`)
+      }
+      rawVisitors = fallbackVisitors
+    } else {
+      rawVisitors = visitorsData
     }
 
     // Map unified attendance records
@@ -692,6 +760,10 @@ export const gatheringPlaceReportService = {
       invitingUnitId: v.inviting_unit_id,
       invitingUnitName: v.inviting_unit_id ? unitMap.get(v.inviting_unit_id) || 'Visitor' : 'Visitor',
       selectedClass: v.selected_class,
+      isVoided: Boolean(v.is_voided),
+      voidedAt: v.voided_at,
+      voidReason: v.void_reason,
+      correctionId: v.correction_id,
       createdAt: v.created_at
     }))
 
@@ -715,6 +787,7 @@ export const gatheringPlaceReportService = {
     selectedLeader: GatheringPlaceReportLeaderSnapshot
     generatedBy: UserProfile
     existingVersion?: number
+    parentReportId?: string | null
   }): GatheringPlaceMonthlyReport {
     const {
       year,
@@ -728,7 +801,8 @@ export const gatheringPlaceReportService = {
       criteria,
       selectedLeader,
       generatedBy,
-      existingVersion
+      existingVersion,
+      parentReportId = null
     } = params
 
     // Signatory validation: strictly stake_presidency or ysa_leader
@@ -786,11 +860,14 @@ export const gatheringPlaceReportService = {
       monthName,
       status: initialStatus,
       version: existingVersion ? existingVersion + 1 : 1,
+      parentReportId,
       expectedVisitsPerYa: expectedVisits,
       totalEligibleOccurrences: eligibleSessions.length,
       minimumVisitThreshold: criteria.minimumVisitThreshold,
       filterCriteria: criteria,
       leaderSnapshot: selectedLeader,
+      signatoryRole: selectedLeader?.role || null,
+      signedAt: selectedLeader?.signedAt || null,
       summaryMetrics: {
         totalParticipants: items.length,
         totalVisits,
@@ -813,19 +890,69 @@ export const gatheringPlaceReportService = {
   },
 
   /**
-   * Persists report to database (with fallback for mock/local test environments)
+   * Resolves whether a user can generate reports and what units they may include.
+   * Fail-closed rule: an unassigned ysa_leader without explicit isStakeWideAuthorized
+   * has zero units and cannot generate reports.
+   */
+  resolveReportGeneratorScope(caller: UserProfile): {
+    canGenerate: boolean
+    isStakeWide: boolean
+    allowedUnitIds: string[] | null
+  } {
+    const isStakeLeadership =
+      caller.roles.includes('system_admin') ||
+      caller.roles.includes('stake_presidency') ||
+      caller.roles.includes('stake_clerk')
+
+    if (isStakeLeadership) {
+      return { canGenerate: true, isStakeWide: true, allowedUnitIds: null }
+    }
+
+    if (caller.roles.includes('ysa_leader')) {
+      if (caller.isStakeWideAuthorized) {
+        return { canGenerate: true, isStakeWide: true, allowedUnitIds: null }
+      }
+      const validYsaUnitIds = Array.from(
+        new Set(
+          (caller.unitAssignments || [])
+            .filter((ua) => ua.unitId && ua.assignedRole === 'ysa_leader')
+            .map((ua) => ua.unitId)
+        )
+      )
+      if (validYsaUnitIds.length > 0) {
+        return { canGenerate: true, isStakeWide: false, allowedUnitIds: validYsaUnitIds }
+      }
+      // Fail closed: no explicit stake-wide authorization and no unit assignments
+      return { canGenerate: false, isStakeWide: false, allowedUnitIds: [] }
+    }
+
+    return { canGenerate: false, isStakeWide: false, allowedUnitIds: [] }
+  },
+
+  /**
+   * Persists report to database (new snapshot or new versioned revision of an approved report).
    */
   async createReport(
     report: GatheringPlaceMonthlyReport,
     caller: UserProfile
   ): Promise<GatheringPlaceMonthlyReport> {
-    const isGenerator =
-      caller.roles.includes('system_admin') ||
-      caller.roles.includes('stake_presidency') ||
-      caller.roles.includes('stake_clerk')
+    const scope = this.resolveReportGeneratorScope(caller)
 
-    if (!isGenerator) {
-      throw new Error('Permission denied. Only System Administrator, Stake Presidency, or Stake Clerk may generate reports.')
+    if (!scope.canGenerate) {
+      throw new Error(
+        'Permission denied. Only authorized System Administrator, Stake Presidency, Stake Clerk, or assigned/stake-wide YSA Leaders may generate reports.'
+      )
+    }
+
+    if (!scope.isStakeWide && scope.allowedUnitIds) {
+      const hasUnauthorizedUnit = (report.unitIds || []).some(
+        (uid) => !scope.allowedUnitIds!.includes(uid)
+      )
+      if ((report.unitIds || []).length === 0 || hasUnauthorizedUnit) {
+        throw new Error(
+          'Permission denied: Selected units exceed your authorized YSA Leader unit scope.'
+        )
+      }
     }
 
     if (report.leaderSnapshot?.role) {
@@ -835,7 +962,7 @@ export const gatheringPlaceReportService = {
     }
 
     try {
-      const { data, error } = await supabase.rpc('rpc_create_gathering_place_monthly_report', {
+      const basePayload = {
         p_report_title: report.reportTitle,
         p_reporting_year: report.reportingYear,
         p_reporting_month: report.reportingMonth,
@@ -857,7 +984,26 @@ export const gatheringPlaceReportService = {
           total_visits: item.totalVisits,
           attended_session_ids: item.attendedSessionIds || []
         }))
+      }
+
+      let { data, error } = await supabase.rpc('rpc_create_gathering_place_monthly_report', {
+        ...basePayload,
+        p_parent_report_id: report.parentReportId || null
       })
+
+      // Zero-downtime rollout guard: if Migration 18 has not yet been applied in production
+      // and this is a brand-new (non-revision) report, retry with the 12-argument signature.
+      if (
+        error &&
+        !report.parentReportId &&
+        (error.code === 'PGRST202' ||
+          error.message.toLowerCase().includes('p_parent_report_id') ||
+          error.message.toLowerCase().includes('could not find the function'))
+      ) {
+        const retryRes = await supabase.rpc('rpc_create_gathering_place_monthly_report', basePayload)
+        data = retryRes.data
+        error = retryRes.error
+      }
 
       if (error) {
         throw new Error(`Failed to persist report to database: ${error.message}`)
@@ -872,6 +1018,67 @@ export const gatheringPlaceReportService = {
     }
 
     return report
+  },
+
+  /**
+   * Regenerates an unapproved report (e.g. correction_requested or disapproved).
+   * Strictly rejects overwriting an already-approved historical snapshot.
+   */
+  async regenerateReport(
+    existingReport: GatheringPlaceMonthlyReport,
+    updatedSnapshot: GatheringPlaceMonthlyReport,
+    caller: UserProfile,
+    revisionNote?: string
+  ): Promise<GatheringPlaceMonthlyReport> {
+    if (existingReport.status === 'approved') {
+      throw new Error(
+        'Approved reports are immutable historical snapshots. Generate a new revised report version instead.'
+      )
+    }
+
+    const scope = this.resolveReportGeneratorScope(caller)
+    if (!scope.canGenerate) {
+      throw new Error('Permission denied. You are not authorized to regenerate this report.')
+    }
+
+    if (updatedSnapshot.leaderSnapshot?.role) {
+      if (!['stake_presidency', 'ysa_leader'].includes(updatedSnapshot.leaderSnapshot.role)) {
+        throw new Error('Invalid signatory: Only Stake Presidency or Stake YSA Leader can provide Stake YSA Leader Sign-Off.')
+      }
+    }
+
+    const { data, error } = await supabase.rpc('rpc_regenerate_gathering_place_monthly_report', {
+      p_report_id: existingReport.id,
+      p_expected_visits_per_ya: updatedSnapshot.expectedVisitsPerYa,
+      p_total_eligible_occurrences: updatedSnapshot.totalEligibleOccurrences,
+      p_minimum_visit_threshold: updatedSnapshot.minimumVisitThreshold,
+      p_filter_criteria: updatedSnapshot.filterCriteria,
+      p_leader_snapshot: updatedSnapshot.leaderSnapshot,
+      p_summary_metrics: updatedSnapshot.summaryMetrics,
+      p_unit_ids: updatedSnapshot.unitIds,
+      p_items: (updatedSnapshot.items || []).map((item) => ({
+        serial_number: item.serialNumber,
+        member_id: item.memberId,
+        attendee_name: item.attendeeName,
+        unit_id: item.unitId,
+        unit_name: item.unitName,
+        class_group_display: item.classGroupDisplay,
+        total_visits: item.totalVisits,
+        attended_session_ids: item.attendedSessionIds || []
+      })),
+      p_revision_note: revisionNote || 'Revised and resubmitted for approval.'
+    })
+
+    if (error) {
+      throw new Error(`Failed to regenerate report: ${error.message}`)
+    }
+
+    return {
+      ...updatedSnapshot,
+      id: existingReport.id,
+      version: (data as any)?.version || existingReport.version + 1,
+      status: ((data as any)?.status || updatedSnapshot.status) as GatheringPlaceMonthlyReport['status']
+    }
   },
 
   /**
@@ -924,16 +1131,19 @@ export const gatheringPlaceReportService = {
 
   /**
    * Lists reports based on least-privilege scoping rules:
-   * - Stake Leadership (system_admin, stake_presidency, stake_clerk): lists all reports
+   * - Stake-wide Leadership (system_admin, stake_presidency, stake_clerk, explicit stake-wide ysa_leader): lists all reports
+   * - Unit-assigned YSA Leader: lists reports they generated OR reports containing their assigned unit(s)
+   * - Unassigned YSA Leader without explicit stake-wide auth: fails closed (empty list)
    * - Unit Leadership (bishop, branch_president, ward_clerk, branch_clerk): lists ONLY 'approved' reports for their unit
    */
   async listReports(caller: UserProfile): Promise<GatheringPlaceMonthlyReport[]> {
-    const isStakeLeadership =
-      caller.roles.includes('system_admin') ||
-      caller.roles.includes('stake_presidency') ||
-      caller.roles.includes('stake_clerk')
-
+    const scope = this.resolveReportGeneratorScope(caller)
     const assignedUnitIds = (caller.unitAssignments || []).map((ua) => ua.unitId)
+
+    // Unassigned YSA leader without explicit stake-wide authorization fails closed
+    if (caller.roles.includes('ysa_leader') && !scope.canGenerate && assignedUnitIds.length === 0) {
+      return []
+    }
 
     try {
       let query = supabase
@@ -941,7 +1151,7 @@ export const gatheringPlaceReportService = {
         .select('*')
         .order('created_at', { ascending: false })
 
-      if (!isStakeLeadership) {
+      if (!scope.canGenerate) {
         // Unit leaders can ONLY see approved reports
         query = query.eq('status', 'approved')
       }
@@ -961,6 +1171,7 @@ export const gatheringPlaceReportService = {
         monthName: r.month_name,
         status: r.status,
         version: r.version,
+        parentReportId: r.parent_report_id || null,
         expectedVisitsPerYa: r.expected_visits_per_ya,
         totalEligibleOccurrences: r.total_eligible_occurrences,
         minimumVisitThreshold: r.minimum_visit_threshold,
@@ -987,11 +1198,21 @@ export const gatheringPlaceReportService = {
         updatedAt: r.updated_at
       }))
 
-      // For unit leadership, filter strictly to reports that contain their assigned unit
-      if (!isStakeLeadership) {
-        reports = reports.filter((r) =>
-          r.unitIds.some((uid) => assignedUnitIds.includes(uid))
-        )
+      if (!scope.isStakeWide) {
+        if (scope.canGenerate && scope.allowedUnitIds) {
+          reports = reports.filter(
+            (r) =>
+              r.generatedBy === caller.id ||
+              r.unitIds.some((uid) => scope.allowedUnitIds!.includes(uid))
+          )
+        } else {
+          // Unit leadership: strictly approved reports containing their assigned unit
+          reports = reports.filter(
+            (r) =>
+              r.status === 'approved' &&
+              r.unitIds.some((uid) => assignedUnitIds.includes(uid))
+          )
+        }
       }
 
       return reports
@@ -1001,19 +1222,21 @@ export const gatheringPlaceReportService = {
   },
 
   /**
-   * Fetches a report and its items with unit security:
-   * If caller is unit leader, items outside their assigned unit are stripped.
+   * Fetches a report and its items with unit & status security:
+   * - Stake-wide leaders/generators: full report & items
+   * - Unit-scoped YSA leader: reports they generated (all items) or overlapping their assigned units (scoped items)
+   * - Unit leaders: ONLY 'approved' reports, with items outside their assigned unit stripped
    */
   async getReportById(
     reportId: string,
     caller: UserProfile
   ): Promise<GatheringPlaceMonthlyReport | null> {
-    const isStakeLeadership =
-      caller.roles.includes('system_admin') ||
-      caller.roles.includes('stake_presidency') ||
-      caller.roles.includes('stake_clerk')
-
+    const scope = this.resolveReportGeneratorScope(caller)
     const assignedUnitIds = (caller.unitAssignments || []).map((ua) => ua.unitId)
+
+    if (caller.roles.includes('ysa_leader') && !scope.canGenerate && assignedUnitIds.length === 0) {
+      throw new Error('Unauthorized: YSA Leader account lacks unit or stake-wide authorization.')
+    }
 
     try {
       const { data: reportData, error: reportError } = await supabase
@@ -1026,14 +1249,23 @@ export const gatheringPlaceReportService = {
         return null
       }
 
-      // If unit leadership: enforce status === 'approved'
-      if (!isStakeLeadership) {
-        if (reportData.status !== 'approved') {
-          throw new Error('Unauthorized: This report is pending approval and cannot be accessed by unit leadership.')
-        }
-        const hasUnit = (reportData.unit_ids || []).some((uid: string) => assignedUnitIds.includes(uid))
-        if (!hasUnit) {
-          throw new Error('Unauthorized: This report is not available for your assigned unit.')
+      if (!scope.isStakeWide) {
+        if (scope.canGenerate && scope.allowedUnitIds) {
+          const isOwner = reportData.generated_by === caller.id
+          const hasUnit = (reportData.unit_ids || []).some((uid: string) =>
+            scope.allowedUnitIds!.includes(uid)
+          )
+          if (!isOwner && !hasUnit) {
+            throw new Error('Unauthorized: This report is outside your authorized YSA Leader unit scope.')
+          }
+        } else {
+          if (reportData.status !== 'approved') {
+            throw new Error('Unauthorized: This report is pending approval and cannot be accessed by unit leadership.')
+          }
+          const hasUnit = (reportData.unit_ids || []).some((uid: string) => assignedUnitIds.includes(uid))
+          if (!hasUnit) {
+            throw new Error('Unauthorized: This report is not available for your assigned unit.')
+          }
         }
       }
 
@@ -1041,15 +1273,23 @@ export const gatheringPlaceReportService = {
         .from('gathering_place_monthly_report_items')
         .select('*')
         .eq('report_id', reportId)
+        .order('unit_name', { ascending: true })
         .order('serial_number', { ascending: true })
+        .order('attendee_name', { ascending: true })
 
-      if (!isStakeLeadership) {
-        itemsQuery = itemsQuery.in('unit_id', assignedUnitIds)
+      if (!scope.isStakeWide) {
+        if (scope.canGenerate && scope.allowedUnitIds) {
+          if (reportData.generated_by !== caller.id) {
+            itemsQuery = itemsQuery.in('unit_id', scope.allowedUnitIds)
+          }
+        } else {
+          itemsQuery = itemsQuery.in('unit_id', assignedUnitIds)
+        }
       }
 
       const { data: itemsData } = await itemsQuery
 
-      const items: GatheringPlaceReportItem[] = (itemsData || []).map((i: any) => ({
+      const rawItems: GatheringPlaceReportItem[] = (itemsData || []).map((i: any) => ({
         id: i.id,
         reportId: i.report_id,
         serialNumber: i.serial_number,
@@ -1062,6 +1302,8 @@ export const gatheringPlaceReportService = {
         attendedSessionIds: i.attended_session_ids
       }))
 
+      const items = normalizeReportItemsByUnit(rawItems)
+
       return {
         id: reportData.id,
         reportTitle: reportData.report_title,
@@ -1070,6 +1312,7 @@ export const gatheringPlaceReportService = {
         monthName: reportData.month_name,
         status: reportData.status,
         version: reportData.version,
+        parentReportId: reportData.parent_report_id || null,
         expectedVisitsPerYa: reportData.expected_visits_per_ya,
         totalEligibleOccurrences: reportData.total_eligible_occurrences,
         minimumVisitThreshold: reportData.minimum_visit_threshold,

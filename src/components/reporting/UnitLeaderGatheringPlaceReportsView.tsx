@@ -13,7 +13,10 @@ import {
   GatheringPlaceMonthlyReport,
   GatheringPlaceReportItem
 } from '../../types/database'
-import { gatheringPlaceReportService } from '../../services/gatheringPlaceReportService'
+import {
+  gatheringPlaceReportService,
+  normalizeReportItemsByUnit
+} from '../../services/gatheringPlaceReportService'
 import { GatheringPlaceReportDocument } from './GatheringPlaceReportDocument'
 import { exportToCsvAdvanced, exportToXlsxAdvanced, triggerPrintReport } from '../../lib/exportUtils'
 
@@ -92,20 +95,21 @@ export const UnitLeaderGatheringPlaceReportsView: React.FC<
       { key: 'classGroupDisplay', label: 'Class/Group' },
       { key: 'totalVisits', label: 'Total Visits' }
     ]
+    const normalizedItems = normalizeReportItemsByUnit(selectedItems)
     const metadata = {
       title: `${primaryUnit.unitName} — Gathering Place Monthly Report`,
       subtitle: `EXPECTED VISIT FOR THE MONTH FOR EACH YA IS ${selectedReport.expectedVisitsPerYa}`,
       generatedAt: selectedReport.generatedAt,
       periodLabel: `${selectedReport.monthName} ${selectedReport.reportingYear}`,
       scopeLabel: `${primaryUnit.unitName} (Abeokuta, Nigeria, Obantoko Stake)`,
-      totalRecords: selectedItems.length,
-      uniqueAttendees: selectedItems.length
+      totalRecords: normalizedItems.length,
+      uniqueAttendees: normalizedItems.length
     }
 
     if (format === 'xlsx') {
-      exportToXlsxAdvanced(filename, metadata, columns, selectedItems as any)
+      exportToXlsxAdvanced(filename, metadata, columns, normalizedItems as any)
     } else {
-      exportToCsvAdvanced(filename, metadata, columns, selectedItems as any)
+      exportToCsvAdvanced(filename, metadata, columns, normalizedItems as any)
     }
   }
 
@@ -225,7 +229,7 @@ export const UnitLeaderGatheringPlaceReportsView: React.FC<
                 Authorized unit copy • {selectedItems.length} participants with valid attendance
               </p>
             </div>
-            <div className="flex items-center space-x-2">
+            <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
                 onClick={handlePrint}
@@ -233,6 +237,14 @@ export const UnitLeaderGatheringPlaceReportsView: React.FC<
               >
                 <Printer className="w-3.5 h-3.5" />
                 <span>Print / Save PDF</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => handleExport('csv')}
+                className="px-4 py-2 bg-slate-700 hover:bg-slate-600 text-white rounded-xl text-xs font-semibold transition cursor-pointer flex items-center space-x-2 shadow-sm"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>Download CSV</span>
               </button>
               <button
                 type="button"

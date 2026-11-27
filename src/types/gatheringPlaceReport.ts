@@ -82,6 +82,7 @@ export interface GatheringPlaceMonthlyReport {
   monthName: string
   status: GatheringPlaceReportStatus
   version: number
+  parentReportId?: string | null
   expectedVisitsPerYa: number
   totalEligibleOccurrences: number
   minimumVisitThreshold: number

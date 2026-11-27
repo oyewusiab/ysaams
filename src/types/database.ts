@@ -47,6 +47,7 @@ export interface UserProfile {
   email: string
   phoneNumber?: string | null
   isStakePresident?: boolean
+  isStakeWideAuthorized?: boolean
   roles: AppRole[]
   unitAssignments?: UserUnitAssignment[]
   unitId?: string | null
@@ -177,6 +178,8 @@ export interface AttendanceRecord {
   voidReason?: string | null
   adjustmentId?: string | null
   isManualAdjustment?: boolean
+  correctionId?: string | null
+  supersededByRecordId?: string | null
 }
 
 export interface SessionVisitor {
@@ -189,8 +192,16 @@ export interface SessionVisitor {
   invitingUnitName?: string | null
   selectedClass?: string | null
   recordedByTerminalId?: string | null
+  isVoided?: boolean
+  voidedAt?: string | null
+  voidedBy?: string | null
+  voidReason?: string | null
+  correctionId?: string | null
   createdAt: string
 }
+
+export * from './attendanceCorrection'
+export * from './dataRetention'
 
 export interface AuditLogEntry {
   id: string

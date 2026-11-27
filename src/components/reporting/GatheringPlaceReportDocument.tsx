@@ -3,6 +3,7 @@ import {
   GatheringPlaceMonthlyReport,
   GatheringPlaceReportItem
 } from '../../types/database'
+import { normalizeReportItemsByUnit } from '../../services/gatheringPlaceReportService'
 
 interface GatheringPlaceReportDocumentProps {
   report: GatheringPlaceMonthlyReport
@@ -20,13 +21,44 @@ export const GatheringPlaceReportDocument: React.FC<GatheringPlaceReportDocument
   const allItems = overrideItems || report.items || []
 
   // Filter items if a specific unit is selected for viewing
-  const displayItems = unitFilter
+  const filteredItems = unitFilter
     ? allItems.filter(
         (i) =>
           i.unitId === unitFilter ||
           i.unitName.toLowerCase().trim() === unitFilter.toLowerCase().trim()
       )
     : allItems
+
+  // Deterministically normalize per-unit ordering and restart serial numbers at 1 for every unit
+  const displayItems = React.useMemo(
+    () => normalizeReportItemsByUnit(filteredItems),
+    [filteredItems]
+  )
+
+  const unitGroups = React.useMemo(() => {
+    const groups: Array<{
+      unitKey: string
+      unitName: string
+      items: GatheringPlaceReportItem[]
+    }> = []
+    const groupIdxMap = new Map<string, number>()
+
+    for (const item of displayItems) {
+      const cleanUnitName = (item.unitName || 'Unassigned Unit').trim()
+      const unitKey = item.unitId || cleanUnitName.toLowerCase()
+      const existingIdx = groupIdxMap.get(unitKey)
+      if (existingIdx === undefined) {
+        groupIdxMap.set(unitKey, groups.length)
+        groups.push({ unitKey, unitName: cleanUnitName, items: [item] })
+      } else {
+        groups[existingIdx].items.push(item)
+      }
+    }
+
+    return groups
+  }, [displayItems])
+
+  const showUnitSectionHeaders = !unitFilter && unitGroups.length > 1
 
   // Determine display unit header name
   const unitHeading = unitFilter
@@ -38,8 +70,8 @@ export const GatheringPlaceReportDocument: React.FC<GatheringPlaceReportDocument
   return (
     <div
       id="gathering-place-report-document"
-      className={`gathering-place-report-paper bg-white text-slate-950 font-sans mx-auto w-full max-w-[1100px] print:max-w-none print:w-full print:p-0 ${
-        isPrintOnly ? 'hidden print:block' : 'p-6 sm:p-8 rounded-xl shadow-2xl border border-amber-900/30 my-4'
+      className={`gathering-place-report-paper gp-doc-paper bg-white text-slate-950 font-sans mx-auto w-full max-w-[1100px] ${
+        isPrintOnly ? 'hidden print:block' : 'p-6 md:p-8 rounded-xl shadow-2xl border border-amber-900/30 my-4'
       }`}
       style={{
         pageBreakAfter: 'avoid',
@@ -49,18 +81,18 @@ export const GatheringPlaceReportDocument: React.FC<GatheringPlaceReportDocument
       }}
     >
       {/* 1. Official Area & Stake Header */}
-      <div className="text-center mb-3">
-        <h1 className="text-base sm:text-lg font-black tracking-wider text-slate-950 uppercase leading-snug">
+      <div className="gp-doc-header text-center mb-3">
+        <h1 className="gp-doc-title text-lg font-black tracking-wider text-slate-950 uppercase leading-snug">
           AFRICA WEST AREA GATHERING PLACE DAILY ATTENDANCE REGISTER
         </h1>
-        <h2 className="text-sm sm:text-base font-extrabold tracking-wide text-blue-900 uppercase mt-0.5">
+        <h2 className="gp-doc-subtitle text-base font-extrabold tracking-wide text-blue-900 uppercase mt-0.5">
           CONSOLIDATED MONTHLY REPORT
         </h2>
       </div>
 
       {/* 2. Unit and Date Subheader */}
-      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-end border-b-2 border-slate-900 pb-1.5 mb-2 text-xs sm:text-sm font-semibold">
-        <div className="text-slate-950">
+      <div className="gp-doc-meta flex flex-row flex-wrap justify-between items-end gap-2 border-b-2 border-slate-900 pb-1.5 mb-2 text-sm font-semibold">
+        <div className="gp-doc-meta-unit text-slate-950">
           <span className="font-bold">Unit: </span>
           <span className="font-extrabold underline tracking-wide">
             {unitHeading} (Abeokuta, Nigeria, Obantoko Stake)
@@ -71,7 +103,7 @@ export const GatheringPlaceReportDocument: React.FC<GatheringPlaceReportDocument
             </span>
           )}
         </div>
-        <div className="text-slate-950 mt-1 sm:mt-0 font-bold">
+        <div className="gp-doc-meta-date text-slate-950 font-bold whitespace-nowrap">
           <span>Date: </span>
           <span className="font-extrabold text-slate-950">
             {report.monthName} {report.reportingYear}
@@ -80,33 +112,33 @@ export const GatheringPlaceReportDocument: React.FC<GatheringPlaceReportDocument
       </div>
 
       {/* 3. High-Fidelity Data Table */}
-      <div className="overflow-x-auto w-full">
-        <table className="w-full border-collapse border border-amber-900/60 text-xs text-left">
+      <div className="gp-doc-table-wrap overflow-x-auto w-full">
+        <table className="gp-doc-table w-full border-collapse border border-amber-900/60 text-xs text-left">
           {/* Table Banner Title */}
           <thead>
             <tr>
               <th
                 colSpan={5}
-                className="bg-[#fef3c7] text-slate-950 font-extrabold text-center py-1.5 px-3 uppercase tracking-wider border border-amber-900/60 text-xs sm:text-sm"
+                className="gp-doc-banner bg-[#fef3c7] text-slate-950 font-extrabold text-center py-1.5 px-3 uppercase tracking-wider border border-amber-900/60 text-sm"
                 style={{ backgroundColor: '#fef3c7' }}
               >
                 PARTICIPANTS LIST
               </th>
             </tr>
-            <tr className="bg-slate-100 text-slate-900 font-bold text-xs uppercase border-b border-amber-900/60">
-              <th className="border border-amber-900/60 p-1.5 text-center w-12">
+            <tr className="gp-doc-thead-row bg-slate-100 text-slate-900 font-bold text-xs uppercase border-b border-amber-900/60">
+              <th className="gp-col-sn border border-amber-900/60 p-1.5 text-center w-12">
                 S/N
               </th>
-              <th className="border border-amber-900/60 p-1.5 min-w-[180px]">
+              <th className="gp-col-member border border-amber-900/60 p-1.5 min-w-[180px]">
                 Member Name
               </th>
-              <th className="border border-amber-900/60 p-1.5 min-w-[130px] text-center">
+              <th className="gp-col-unit border border-amber-900/60 p-1.5 min-w-[130px] text-center">
                 Ward/Branch
               </th>
-              <th className="border border-amber-900/60 p-1.5 min-w-[240px]">
+              <th className="gp-col-class border border-amber-900/60 p-1.5 min-w-[240px]">
                 Class/Group
               </th>
-              <th className="border border-amber-900/60 p-1.5 text-center w-20">
+              <th className="gp-col-visits border border-amber-900/60 p-1.5 text-center w-20">
                 Total Visits
               </th>
             </tr>
@@ -127,28 +159,44 @@ export const GatheringPlaceReportDocument: React.FC<GatheringPlaceReportDocument
                 </td>
               </tr>
             ) : (
-              displayItems.map((item, idx) => (
-                <tr
-                  key={item.id || `${item.attendeeName}-${idx}`}
-                  className="hover:bg-amber-50/40 print:hover:bg-transparent text-slate-900 border-b border-amber-900/40"
-                  style={{ pageBreakInside: 'avoid' }}
-                >
-                  <td className="border border-amber-900/60 p-1.5 text-center font-medium">
-                    {item.serialNumber || idx + 1}
-                  </td>
-                  <td className="border border-amber-900/60 p-1.5 font-bold text-slate-950">
-                    {item.attendeeName}
-                  </td>
-                  <td className="border border-amber-900/60 p-1.5 text-center">
-                    {item.unitName}
-                  </td>
-                  <td className="border border-amber-900/60 p-1.5 leading-snug text-slate-900 font-medium">
-                    {item.classGroupDisplay}
-                  </td>
-                  <td className="border border-amber-900/60 p-1.5 text-center font-black text-slate-950 text-sm">
-                    {item.totalVisits}
-                  </td>
-                </tr>
+              unitGroups.map((group) => (
+                <React.Fragment key={group.unitKey}>
+                  {showUnitSectionHeaders && (
+                    <tr className="gp-doc-unit-section-row">
+                      <th
+                        colSpan={5}
+                        className="gp-doc-unit-header border border-amber-900/60 bg-amber-50/90 text-slate-950 font-extrabold uppercase tracking-wide px-2 py-1 text-left text-xs"
+                        style={{ backgroundColor: '#fffbeb' }}
+                      >
+                        {group.unitName} ({group.items.length}{' '}
+                        {group.items.length === 1 ? 'Participant' : 'Participants'})
+                      </th>
+                    </tr>
+                  )}
+                  {group.items.map((item, idx) => (
+                    <tr
+                      key={item.id || `${group.unitKey}-${item.attendeeName}-${idx}`}
+                      className="gp-doc-row hover:bg-amber-50/40 text-slate-900 border-b border-amber-900/40"
+                      style={{ pageBreakInside: 'avoid', breakInside: 'avoid' }}
+                    >
+                      <td className="gp-col-sn border border-amber-900/60 p-1.5 text-center font-medium">
+                        {item.serialNumber || idx + 1}
+                      </td>
+                      <td className="gp-col-member border border-amber-900/60 p-1.5 font-bold text-slate-950">
+                        {item.attendeeName}
+                      </td>
+                      <td className="gp-col-unit border border-amber-900/60 p-1.5 text-center">
+                        {item.unitName}
+                      </td>
+                      <td className="gp-col-class border border-amber-900/60 p-1.5 leading-snug text-slate-900 font-medium">
+                        {item.classGroupDisplay}
+                      </td>
+                      <td className="gp-col-visits border border-amber-900/60 p-1.5 text-center font-black text-slate-950 text-sm">
+                        {item.totalVisits}
+                      </td>
+                    </tr>
+                  ))}
+                </React.Fragment>
               ))
             )}
           </tbody>
@@ -156,19 +204,19 @@ export const GatheringPlaceReportDocument: React.FC<GatheringPlaceReportDocument
       </div>
 
       {/* 4. Expected Visits Statement */}
-      <div className="mt-4 pt-2 text-xs sm:text-sm font-black uppercase tracking-wide text-slate-950">
+      <div className="gp-doc-expected mt-4 pt-2 text-sm font-black uppercase tracking-wide text-slate-950">
         <span>EXPECTED VISIT FOR THE MONTH FOR EACH YA IS </span>
-        <span className="underline decoration-2 font-black text-sm sm:text-base">
+        <span className="underline decoration-2 font-black text-base">
           {report.expectedVisitsPerYa}
         </span>
       </div>
 
       {/* 5. Stake YSA Leader Sign-Off & Verification Footer */}
-      <div className="mt-6 pt-4 border-t border-slate-300 grid grid-cols-1 sm:grid-cols-3 gap-4 items-center text-xs sm:text-sm">
+      <div className="gp-doc-signoff mt-6 pt-4 border-t border-slate-300 grid grid-cols-1 md:grid-cols-3 gap-4 items-center text-sm">
         {/* Leader Name & Role */}
-        <div>
+        <div className="gp-doc-signoff-leader">
           <div className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider">Stake YSA Sign-Off</div>
-          <div className="font-black text-slate-950 uppercase text-xs sm:text-sm">
+          <div className="font-black text-slate-950 uppercase text-sm">
             {report.leaderSnapshot?.fullName || 'Stake YSA Leadership'}
           </div>
           {report.leaderSnapshot?.role && (
@@ -179,14 +227,14 @@ export const GatheringPlaceReportDocument: React.FC<GatheringPlaceReportDocument
         </div>
 
         {/* E-Signature */}
-        <div className="flex items-center space-x-2">
+        <div className="gp-doc-signoff-sig flex items-center space-x-2">
           <span className="font-semibold text-slate-700">E-Signature: </span>
-          <div className="inline-block min-w-[120px] max-w-[180px] h-10 border-b border-slate-400 flex items-center justify-center">
+          <div className="gp-doc-signature-box inline-flex min-w-[120px] max-w-[180px] h-10 border-b border-slate-400 items-center justify-center">
             {report.leaderSnapshot?.signatureDataUrl ? (
               <img
                 src={report.leaderSnapshot.signatureDataUrl}
                 alt="Stake Leader E-Signature"
-                className="max-h-9 max-w-full object-contain"
+                className="gp-doc-signature-img max-h-9 max-w-full object-contain"
               />
             ) : (
               <span className="text-[11px] font-mono text-slate-400 italic">
@@ -197,10 +245,10 @@ export const GatheringPlaceReportDocument: React.FC<GatheringPlaceReportDocument
         </div>
 
         {/* Contact Phone & Date */}
-        <div className="sm:text-right">
+        <div className="gp-doc-signoff-contact md:text-right">
           <div>
             <span className="font-semibold text-slate-700">Contact: </span>
-            <span className="font-mono font-bold text-slate-950 text-xs sm:text-sm ml-1">
+            <span className="font-mono font-bold text-slate-950 text-sm ml-1">
               {report.leaderSnapshot?.phoneNumber || 'N/A'}
             </span>
           </div>
@@ -212,11 +260,11 @@ export const GatheringPlaceReportDocument: React.FC<GatheringPlaceReportDocument
         </div>
       </div>
 
-      {/* 6. Document Footer and Page Identifier */}
-      <div className="mt-6 pt-2 border-t border-slate-200 flex justify-between items-center text-[10px] sm:text-xs text-slate-500 font-mono">
+      {/* 6. Document Footer and Version Identifier */}
+      <div className="gp-doc-footer mt-6 pt-2 border-t border-slate-200 flex justify-between items-center text-xs text-slate-500 font-mono">
         <div>Attendance Management System</div>
         <div className="font-sans">
-          Page 1{displayItems.length > 25 ? ' of ' + Math.ceil(displayItems.length / 25) : ''}
+          Version v{report.version || 1} &bull; Official Gathering Place Monthly Report
         </div>
       </div>
     </div>

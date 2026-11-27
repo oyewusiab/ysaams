@@ -491,7 +491,7 @@ export const reportService = {
     if (shouldFetchMembers && matchingSessionIds.length > 0 && targetUnitIds.length > 0) {
       let attQuery = supabase
         .from('attendance_records')
-        .select('id, session_id, member_id, recorded_unit_id, selected_class, check_in_time, created_at')
+        .select('id, session_id, member_id, recorded_unit_id, selected_class, check_in_time, is_voided, created_at')
         .in('session_id', matchingSessionIds)
         .in('recorded_unit_id', targetUnitIds)
 
@@ -499,8 +499,21 @@ export const reportService = {
         attQuery = attQuery.in('member_id', criteria.selectedMemberIds)
       }
 
-      const { data: rawAtt } = await attQuery
-      const attRecords = rawAtt || []
+      const { data: rawAtt, error: attErr } = await attQuery
+      let resolvedAtt: any[] = rawAtt || []
+      if (attErr) {
+        let fallbackAttQuery = supabase
+          .from('attendance_records')
+          .select('id, session_id, member_id, recorded_unit_id, selected_class, check_in_time, created_at')
+          .in('session_id', matchingSessionIds)
+          .in('recorded_unit_id', targetUnitIds)
+        if (criteria.selectedMemberIds && criteria.selectedMemberIds.length > 0) {
+          fallbackAttQuery = fallbackAttQuery.in('member_id', criteria.selectedMemberIds)
+        }
+        const { data: fallbackAtt } = await fallbackAttQuery
+        resolvedAtt = fallbackAtt || []
+      }
+      const attRecords = resolvedAtt.filter((r: any) => !r.is_voided)
 
       // Fetch member profiles
       const memberIds = Array.from(new Set(attRecords.map((r: any) => r.member_id)))
@@ -555,7 +568,7 @@ export const reportService = {
     if (shouldFetchVisitors && !skipVisitorsForMemberSelection && matchingSessionIds.length > 0) {
       let visQuery = supabase
         .from('session_visitors')
-        .select('id, session_id, full_name, contact_phone, is_church_member, inviting_unit_id, selected_class, created_at')
+        .select('id, session_id, full_name, contact_phone, is_church_member, inviting_unit_id, selected_class, is_voided, created_at')
         .in('session_id', matchingSessionIds)
 
       if (targetUnitIds.length > 0) {
@@ -563,8 +576,20 @@ export const reportService = {
         visQuery = visQuery.in('inviting_unit_id', targetUnitIds)
       }
 
-      const { data: rawVis } = await visQuery
-      const visRecords = rawVis || []
+      const { data: rawVis, error: visErr } = await visQuery
+      let resolvedVis: any[] = rawVis || []
+      if (visErr) {
+        let fallbackVisQuery = supabase
+          .from('session_visitors')
+          .select('id, session_id, full_name, contact_phone, is_church_member, inviting_unit_id, selected_class, created_at')
+          .in('session_id', matchingSessionIds)
+        if (targetUnitIds.length > 0) {
+          fallbackVisQuery = fallbackVisQuery.in('inviting_unit_id', targetUnitIds)
+        }
+        const { data: fallbackVis } = await fallbackVisQuery
+        resolvedVis = fallbackVis || []
+      }
+      const visRecords = resolvedVis.filter((v: any) => !v.is_voided)
 
       for (const v of visRecords) {
         const session = sessionMap.get(v.session_id)

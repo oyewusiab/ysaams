@@ -331,11 +331,20 @@ export const authService = {
         return { profile: null, notFound: true }
       }
 
-      // Fetch user roles
-      const { data: rolesData, error: rolesError } = await supabase
+      // Fetch user roles (fallback cleanly if is_stake_wide_authorized column is not yet migrated)
+      let { data: rolesData, error: rolesError } = await supabase
         .from('user_roles')
-        .select('role_name, is_stake_president')
+        .select('role_name, is_stake_president, is_stake_wide_authorized')
         .eq('user_id', userId)
+
+      if (rolesError && rolesError.message.toLowerCase().includes('is_stake_wide_authorized')) {
+        const fallbackRolesRes = await supabase
+          .from('user_roles')
+          .select('role_name, is_stake_president')
+          .eq('user_id', userId)
+        rolesData = (fallbackRolesRes.data as any) || null
+        rolesError = fallbackRolesRes.error
+      }
 
       if (rolesError) {
         return {
@@ -348,6 +357,9 @@ export const authService = {
       const roles = (rolesData || []).map((r: { role_name: AppRole }) => r.role_name)
       const isStakePresident = (rolesData || []).some(
         (r: any) => r.role_name === 'stake_presidency' && r.is_stake_president === true
+      )
+      const isStakeWideAuthorized = (rolesData || []).some(
+        (r: any) => r.role_name === 'ysa_leader' && r.is_stake_wide_authorized === true
       )
 
       // Fetch unit assignments
@@ -372,6 +384,7 @@ export const authService = {
           email: data.email,
           phoneNumber: (data as any).phone_number || null,
           isStakePresident,
+          isStakeWideAuthorized,
           roles,
           unitAssignments,
           unitId: unitAssignments[0]?.unitId || null,

@@ -12,6 +12,7 @@ export interface DerivedLeadershipAccess {
   isStakeLeader: boolean
   isStakeClerk: boolean
   isStakePresident: boolean
+  isStakeWideAuthorizedYsaLeader: boolean
   hasStakeWideReadAccess: boolean
   isClerkRoleOnly: boolean
   isViewOnlyRoleOnly: boolean
@@ -25,9 +26,13 @@ export interface DerivedLeadershipAccess {
   canSignGatheringPlaceReport: boolean
   canInitiateAttendanceAdjustment: boolean
   canApproveAttendanceAdjustment: boolean
+  canInitiateAttendanceCorrection: boolean
+  canOverrideAttendanceCorrection: boolean
+  canAccessIndividualAnalytics: boolean
   assignedUnitIds: string[]
   manageableUnitIds: string[]
   reportUnitFilter: string[] | null
+  analyticsUnitFilter: string[] | null
 }
 
 /**
@@ -37,15 +42,24 @@ export interface DerivedLeadershipAccess {
 export function deriveLeadershipAccess(
   roles: AppRole[],
   unitAssignments: UserUnitAssignment[] = [],
-  isStakePresident = false
+  isStakePresident = false,
+  isStakeWideAuthorized = false
 ): DerivedLeadershipAccess {
   const isSystemAdmin = roles.includes('system_admin')
   // Strictly system_admin or stake_presidency (governs session reopening, user directory, and audit logs)
   const isStakeLeader = isSystemAdmin || roles.includes('stake_presidency')
   const isStakeClerk = roles.includes('stake_clerk')
   const isPresident = Boolean(isStakePresident && roles.includes('stake_presidency'))
-  // Stake-wide read/reporting access (includes stake_clerk, or a ysa_leader assigned to all units via assignedUnitIds)
-  const hasStakeWideReadAccess = isStakeLeader || isStakeClerk
+
+  // Fail-closed YSA Leader stake-wide authorization:
+  // Never grant stake-wide access merely because unitAssignments is empty.
+  // Requires explicit isStakeWideAuthorized flag (set via admin governance / all-unit authorization).
+  const isStakeWideAuthorizedYsaLeader = Boolean(
+    roles.includes('ysa_leader') && isStakeWideAuthorized
+  )
+
+  // Stake-wide read/reporting access
+  const hasStakeWideReadAccess = isStakeLeader || isStakeClerk || isStakeWideAuthorizedYsaLeader
 
   const canManageActivities = isStakeLeader || roles.includes('ysa_leader')
 
@@ -65,6 +79,10 @@ export function deriveLeadershipAccess(
         .map((ua) => ua.unitId)
     )
   )
+
+  const hasYsaLeaderScope =
+    roles.includes('ysa_leader') &&
+    (isStakeWideAuthorizedYsaLeader || manageableUnitIds.length > 0)
 
   const canManageMembers = isStakeLeader || manageableUnitIds.length > 0
   const canRecordManualAttendance = isStakeLeader || manageableUnitIds.length > 0
@@ -114,11 +132,15 @@ export function deriveLeadershipAccess(
     roles.includes('stake_presidency') ||
     roles.includes('ysa_leader')
 
-  // Gathering Place Monthly Report Generation: system_admin, stake_presidency, stake_clerk
+  // Gathering Place Monthly Report Generation:
+  // system_admin, stake_presidency, stake_clerk, OR authorized ysa_leader (with explicit stake-wide auth or assigned units; unassigned fails closed)
   const canGenerateGatheringPlaceReport =
-    isSystemAdmin || roles.includes('stake_presidency') || roles.includes('stake_clerk')
+    isSystemAdmin ||
+    roles.includes('stake_presidency') ||
+    roles.includes('stake_clerk') ||
+    hasYsaLeaderScope
 
-  // Gathering Place Monthly Report Approval: system_admin or verified Stake President
+  // Gathering Place Monthly Report Approval: strictly system_admin or verified Stake President (never ysa_leader)
   const canApproveGatheringPlaceReport =
     isSystemAdmin || (roles.includes('stake_presidency') && isPresident)
 
@@ -135,13 +157,46 @@ export function deriveLeadershipAccess(
   const canApproveAttendanceAdjustment =
     isSystemAdmin || roles.includes('stake_presidency')
 
+  // Consent-Based Attendance Correction Initiation:
+  // system_admin, stake_presidency, stake_clerk, or authorized ysa_leader (fail closed if unassigned)
+  const canInitiateAttendanceCorrection =
+    isSystemAdmin ||
+    roles.includes('stake_presidency') ||
+    roles.includes('stake_clerk') ||
+    hasYsaLeaderScope
+
+  // Administrator Override without participant consent: strictly system_admin
+  const canOverrideAttendanceCorrection = isSystemAdmin
+
+  // Individual Participation Analytics Workspace:
+  // Strictly system_admin, stake_presidency, stake_clerk (read-only), authorized ysa_leader, and ward-assigned bishop.
+  // Strictly excludes branch_president, ward_clerk, branch_clerk, and unassigned accounts.
+  const bishopUnitIds = validAssignments
+    .filter((ua) => ua.assignedRole === 'bishop')
+    .map((ua) => ua.unitId)
+
+  const canAccessIndividualAnalytics =
+    isSystemAdmin ||
+    roles.includes('stake_presidency') ||
+    roles.includes('stake_clerk') ||
+    hasYsaLeaderScope ||
+    (roles.includes('bishop') && bishopUnitIds.length > 0)
+
   const reportUnitFilter: string[] | null = hasStakeWideReadAccess ? null : assignedUnitIds
+
+  const analyticsUnitFilter: string[] | null =
+    isSystemAdmin || roles.includes('stake_presidency') || isStakeClerk || isStakeWideAuthorizedYsaLeader
+      ? null
+      : hasYsaLeaderScope
+      ? manageableUnitIds
+      : bishopUnitIds
 
   return {
     isSystemAdmin,
     isStakeLeader,
     isStakeClerk,
     isStakePresident: isPresident,
+    isStakeWideAuthorizedYsaLeader,
     hasStakeWideReadAccess,
     isClerkRoleOnly,
     isViewOnlyRoleOnly,
@@ -155,9 +210,13 @@ export function deriveLeadershipAccess(
     canSignGatheringPlaceReport,
     canInitiateAttendanceAdjustment,
     canApproveAttendanceAdjustment,
+    canInitiateAttendanceCorrection,
+    canOverrideAttendanceCorrection,
+    canAccessIndividualAnalytics,
     assignedUnitIds,
     manageableUnitIds,
-    reportUnitFilter
+    reportUnitFilter,
+    analyticsUnitFilter
   }
 }
 
@@ -381,7 +440,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const access = deriveLeadershipAccess(
     roles,
     user?.unitAssignments || [],
-    user?.isStakePresident || false
+    user?.isStakePresident || false,
+    user?.isStakeWideAuthorized || false
   )
 
   const signOut = async () => {

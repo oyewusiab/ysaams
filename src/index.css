@@ -273,14 +273,14 @@ body.dark,
 /* Phase 5 Print Styles: High-contrast ink-preserving layout for Stake Registers */
 @media print {
   @page {
-    margin: 12mm;
-    size: auto;
+    margin: 10mm;
+    size: A4 landscape;
   }
 
   body {
     background-color: #ffffff !important;
     color: #0f172a !important;
-    font-size: 11pt !important;
+    font-size: 10pt !important;
   }
 
   /* Hide interactive portal navigation, buttons, drawers and modals */
@@ -315,24 +315,24 @@ body.dark,
     color: #1e293b !important;
   }
 
-  /* High contrast table borders and header */
-  table {
+  /* High contrast table borders and header (scoped away from Gathering Place amber layout) */
+  table:not(.gp-doc-table) {
     width: 100% !important;
     border-collapse: collapse !important;
     page-break-inside: auto !important;
   }
 
-  tr {
+  table:not(.gp-doc-table) tr {
     page-break-inside: avoid !important;
     page-break-after: auto !important;
   }
 
-  thead {
+  table:not(.gp-doc-table) thead {
     display: table-header-group !important;
     background-color: #f1f5f9 !important;
   }
 
-  th {
+  table:not(.gp-doc-table) th {
     border-bottom: 2px solid #0f172a !important;
     color: #0f172a !important;
     font-weight: 700 !important;
@@ -340,13 +340,14 @@ body.dark,
     text-align: left !important;
   }
 
-  td {
+  table:not(.gp-doc-table) td {
     border-bottom: 1px solid #cbd5e1 !important;
     padding: 6px 8px !important;
     color: #1e293b !important;
   }
 
-  .gathering-place-report-paper {
+  .gathering-place-report-paper,
+  .printable-report-doc {
     width: 100% !important;
     max-width: 100% !important;
     margin: 0 !important;

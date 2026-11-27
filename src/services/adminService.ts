@@ -174,14 +174,21 @@ export const adminService = {
   async listUsers(): Promise<UserProfile[]> {
     // Fetch profiles, roles, and unit assignments in parallel to avoid ambiguous
     // PostgREST embedding errors caused by multiple foreign keys (user_id and assigned_by).
-    const [profilesRes, rolesRes, assignmentsRes] = await Promise.all([
+    let rolesRes: { data: any[] | null; error: any } = await supabase
+      .from('user_roles')
+      .select('user_id, role_name, is_stake_president, is_stake_wide_authorized')
+
+    if (rolesRes.error && rolesRes.error.message?.toLowerCase().includes('is_stake_wide_authorized')) {
+      rolesRes = await supabase
+        .from('user_roles')
+        .select('user_id, role_name, is_stake_president')
+    }
+
+    const [profilesRes, assignmentsRes] = await Promise.all([
       supabase
         .from('user_profiles')
         .select('*')
         .order('created_at', { ascending: false }),
-      supabase
-        .from('user_roles')
-        .select('user_id, role_name, is_stake_president'),
       supabase
         .from('user_unit_assignments')
         .select('id, user_id, unit_id, assigned_role, created_at, stake_units(unit_name)')
@@ -193,6 +200,7 @@ export const adminService = {
 
     const rolesByUser: Record<string, AppRole[]> = {}
     const isPresidentByUser: Record<string, boolean> = {}
+    const isStakeWideAuthByUser: Record<string, boolean> = {}
     for (const r of rolesRes.data || []) {
       if (!rolesByUser[r.user_id]) {
         rolesByUser[r.user_id] = []
@@ -200,6 +208,9 @@ export const adminService = {
       rolesByUser[r.user_id].push(r.role_name as AppRole)
       if (r.role_name === 'stake_presidency' && (r as any).is_stake_president) {
         isPresidentByUser[r.user_id] = true
+      }
+      if (r.role_name === 'ysa_leader' && (r as any).is_stake_wide_authorized) {
+        isStakeWideAuthByUser[r.user_id] = true
       }
     }
 
@@ -228,6 +239,7 @@ export const adminService = {
         email: u.email,
         phoneNumber: u.phone_number || null,
         isStakePresident: Boolean(isPresidentByUser[u.id]),
+        isStakeWideAuthorized: Boolean(isStakeWideAuthByUser[u.id]),
         roles,
         unitAssignments,
         unitId: unitAssignments[0]?.unitId || null,
@@ -273,6 +285,15 @@ export const adminService = {
       .update({ is_stake_president: isPresident })
       .eq('user_id', userId)
       .eq('role_name', 'stake_presidency')
+
+    if (error) throw new Error(error.message)
+  },
+
+  async setYsaLeaderStakeWideAuthorized(userId: string, isAuthorized: boolean): Promise<void> {
+    const { error } = await supabase.rpc('rpc_set_ysa_leader_stake_wide_authorization', {
+      p_user_id: userId,
+      p_authorized: isAuthorized
+    })
 
     if (error) throw new Error(error.message)
   },

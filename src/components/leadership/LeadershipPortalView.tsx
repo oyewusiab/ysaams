@@ -49,6 +49,7 @@ import { attendanceService } from '../../services/attendanceService'
 import { reportService } from '../../services/reportService'
 import { ReportingWorkspace } from '../reporting/ReportingWorkspace'
 import { LiveActiveSessionView } from '../reporting/LiveActiveSessionView'
+import { DataRetentionPanel } from '../reporting/DataRetentionPanel'
 import { GatheringPlaceLeadershipView } from '../gatheringPlace/GatheringPlaceLeadershipView'
 import {
   getRolePermittedNavItems,
@@ -172,6 +173,7 @@ export const LeadershipPortalView: React.FC<LeadershipPortalViewProps> = ({
   const [editClassInput, setEditClassInput] = useState('')
   const [editClassesReason, setEditClassesReason] = useState('')
   const [isSavingClasses, setIsSavingClasses] = useState(false)
+  const [auditSubTab, setAuditSubTab] = useState<'logs' | 'retention'>('logs')
 
   // Activity CSV Import State
   const [showActivityCsvModal, setShowActivityCsvModal] = useState(false)
@@ -3796,6 +3798,34 @@ export const LeadershipPortalView: React.FC<LeadershipPortalViewProps> = ({
                                       President
                                     </span>
                                   )}
+                                  {r === 'ysa_leader' && u.isStakeWideAuthorized && (
+                                    <span className="ml-1 px-1 py-0.2 rounded bg-indigo-500/30 text-indigo-300 font-bold text-[9px] border border-indigo-500/40">
+                                      Stake-Wide
+                                    </span>
+                                  )}
+                                  {isSystemAdmin && r === 'ysa_leader' && (
+                                    <button
+                                      type="button"
+                                      title={u.isStakeWideAuthorized ? 'Revoke explicit stake-wide authorization' : 'Explicitly authorize stake-wide YSA access'}
+                                      onClick={async () => {
+                                        try {
+                                          await adminService.setYsaLeaderStakeWideAuthorized(u.id, !u.isStakeWideAuthorized)
+                                          await loadCurrentSubpathData()
+                                          setStatusMsg({
+                                            type: 'success',
+                                            text: u.isStakeWideAuthorized
+                                              ? `Revoked stake-wide YSA authorization from ${u.fullName}.`
+                                              : `Explicitly authorized stake-wide YSA access for ${u.fullName}.`
+                                          })
+                                        } catch (err: any) {
+                                          setStatusMsg({ type: 'error', text: err?.message || 'Failed to update stake-wide YSA authorization' })
+                                        }
+                                      }}
+                                      className="text-indigo-300 hover:text-indigo-200 text-[9px] underline ml-1 cursor-pointer"
+                                    >
+                                      {u.isStakeWideAuthorized ? 'unset-stake' : 'set-stake-wide'}
+                                    </button>
+                                  )}
                                   {isSystemAdmin && r === 'stake_presidency' && (
                                     <button
                                       type="button"
@@ -3936,6 +3966,37 @@ export const LeadershipPortalView: React.FC<LeadershipPortalViewProps> = ({
               </div>
             ) : (
               <>
+                {isSystemAdmin && (
+                  <div className="flex flex-wrap items-center gap-2 border-b border-slate-800 pb-3">
+                    <button
+                      type="button"
+                      onClick={() => setAuditSubTab('logs')}
+                      className={`px-3.5 py-1.5 rounded-xl text-xs font-semibold transition cursor-pointer ${
+                        auditSubTab === 'logs'
+                          ? 'bg-emerald-600 text-white shadow'
+                          : 'bg-slate-900 text-slate-400 hover:text-white border border-slate-800'
+                      }`}
+                    >
+                      Security Audit Logs
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setAuditSubTab('retention')}
+                      className={`px-3.5 py-1.5 rounded-xl text-xs font-semibold transition cursor-pointer ${
+                        auditSubTab === 'retention'
+                          ? 'bg-emerald-600 text-white shadow'
+                          : 'bg-slate-900 text-slate-400 hover:text-white border border-slate-800'
+                      }`}
+                    >
+                      Data Retention Governance (Dry-Run Only)
+                    </button>
+                  </div>
+                )}
+
+                {auditSubTab === 'retention' && isSystemAdmin && user ? (
+                  <DataRetentionPanel currentUser={user} />
+                ) : (
+                  <>
                 <h3 className="text-xs font-bold text-white uppercase tracking-wider">Immutable Security Audit Trail</h3>
                 <div className="bg-slate-950 border border-slate-800 rounded-xl overflow-hidden">
                   <table className="w-full text-xs text-left text-slate-300">
@@ -3970,6 +4031,8 @@ export const LeadershipPortalView: React.FC<LeadershipPortalViewProps> = ({
                     </tbody>
                   </table>
                 </div>
+                  </>
+                )}
               </>
             )}
           </div>

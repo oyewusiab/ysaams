@@ -121,10 +121,17 @@ describe('YSA AMS — Flexible Stake YSA Leader Sign-Off & Audited Attendance Ad
       expect(stakeClerk.canApproveGatheringPlaceReport).toBe(false)
       expect(stakeClerk.canSignGatheringPlaceReport).toBe(false)
 
-      const ysaLeader = deriveLeadershipAccess(['ysa_leader'])
-      expect(ysaLeader.canGenerateGatheringPlaceReport).toBe(false)
-      expect(ysaLeader.canApproveGatheringPlaceReport).toBe(false)
-      expect(ysaLeader.canSignGatheringPlaceReport).toBe(true)
+      // Unassigned ysa_leader without explicit stake-wide authorization fails closed
+      const unassignedYsaLeader = deriveLeadershipAccess(['ysa_leader'])
+      expect(unassignedYsaLeader.canGenerateGatheringPlaceReport).toBe(false)
+      expect(unassignedYsaLeader.canApproveGatheringPlaceReport).toBe(false)
+      expect(unassignedYsaLeader.canSignGatheringPlaceReport).toBe(true)
+
+      // Explicitly stake-wide authorized or unit-assigned ysa_leader can generate reports, never approve
+      const stakeYsaLeader = deriveLeadershipAccess(['ysa_leader'], [], false, true)
+      expect(stakeYsaLeader.canGenerateGatheringPlaceReport).toBe(true)
+      expect(stakeYsaLeader.canApproveGatheringPlaceReport).toBe(false)
+      expect(stakeYsaLeader.canSignGatheringPlaceReport).toBe(true)
 
       const stakePresident = deriveLeadershipAccess(['stake_presidency'], [], true)
       expect(stakePresident.canGenerateGatheringPlaceReport).toBe(true)
@@ -507,14 +514,19 @@ describe('YSA AMS — Flexible Stake YSA Leader Sign-Off & Audited Attendance Ad
   })
 
   describe('7. Stake YSA Leader Visibility & Stake Clerk Signatory Fallback Suite', () => {
-    it('grants ysa_leader access to Gathering Place workspace without adjustment or approval rights', () => {
-      const access = deriveLeadershipAccess(['ysa_leader'])
-      expect(access.canAccessGatheringPlace).toBe(true)
-      expect(access.canSignGatheringPlaceReport).toBe(true)
-      expect(access.canGenerateGatheringPlaceReport).toBe(false)
-      expect(access.canApproveGatheringPlaceReport).toBe(false)
-      expect(access.canInitiateAttendanceAdjustment).toBe(false)
-      expect(access.canApproveAttendanceAdjustment).toBe(false)
+    it('grants ysa_leader access to Gathering Place workspace; requires explicit authorization or unit scope to generate and denies self-approval', () => {
+      const unassignedAccess = deriveLeadershipAccess(['ysa_leader'])
+      expect(unassignedAccess.canAccessGatheringPlace).toBe(true)
+      expect(unassignedAccess.canSignGatheringPlaceReport).toBe(true)
+      expect(unassignedAccess.canGenerateGatheringPlaceReport).toBe(false)
+      expect(unassignedAccess.canApproveGatheringPlaceReport).toBe(false)
+      expect(unassignedAccess.canInitiateAttendanceAdjustment).toBe(false)
+      expect(unassignedAccess.canApproveAttendanceAdjustment).toBe(false)
+
+      const authorizedAccess = deriveLeadershipAccess(['ysa_leader'], [], false, true)
+      expect(authorizedAccess.canGenerateGatheringPlaceReport).toBe(true)
+      expect(authorizedAccess.canApproveGatheringPlaceReport).toBe(false)
+      expect(authorizedAccess.canSignGatheringPlaceReport).toBe(true)
     })
 
     it('grants stake_clerk attendance adjustment initiation while strictly denying self-approval', () => {
