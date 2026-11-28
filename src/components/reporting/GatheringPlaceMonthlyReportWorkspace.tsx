@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect } from 'react'
+import React, { useState, useMemo, useEffect, useRef } from 'react'
 import {
   CheckSquare,
   Square,
@@ -244,7 +244,10 @@ export const GatheringPlaceMonthlyReportWorkspace: React.FC<
     setIsLoadingMonthData(true)
     setMonthDataError(null)
     try {
-      const res = await gatheringPlaceReportService.fetchMonthAttendanceData(yr, mo)
+      const res = await gatheringPlaceReportService.fetchMonthAttendanceData(yr, mo, {
+        units,
+        members
+      })
       setLiveSessions(res.sessions)
       setLiveAttendanceRecords(res.attendanceRecords)
       setLiveSessionVisitors(res.sessionVisitors)
@@ -262,13 +265,37 @@ export const GatheringPlaceMonthlyReportWorkspace: React.FC<
       setLiveAttendanceRecords(attendanceRecords)
       setLiveSessionVisitors(sessionVisitors || [])
       setLiveSessions(sessions || [])
-    } else {
-      reloadMonthData(selectedYear, selectedMonth)
+      return
     }
-  }, [selectedYear, selectedMonth, attendanceRecords.length])
+    if (
+      activeTab === 'workspace' ||
+      isAdjustmentModalOpen ||
+      isCorrectionModalOpen
+    ) {
+      void reloadMonthData(selectedYear, selectedMonth)
+    }
+  }, [
+    selectedYear,
+    selectedMonth,
+    attendanceRecords.length,
+    activeTab,
+    isAdjustmentModalOpen,
+    isCorrectionModalOpen
+  ])
 
-  // Pre-flight attendance frequency distribution calculation
+  // Pre-flight attendance frequency distribution calculation (computed only when Report Workspace tab is active)
   const attendanceDistribution = useMemo(() => {
+    if (activeTab !== 'workspace') {
+      return gatheringPlaceReportService.calculateAttendanceDistribution({
+        attendanceRecords: [],
+        sessionVisitors: [],
+        eligibleSessions: [],
+        minimumVisitThreshold,
+        selectedUnitIds: [],
+        isAllUnits: false,
+        memberClassification
+      })
+    }
     return gatheringPlaceReportService.calculateAttendanceDistribution({
       attendanceRecords: liveAttendanceRecords,
       sessionVisitors: liveSessionVisitors,
@@ -279,6 +306,7 @@ export const GatheringPlaceMonthlyReportWorkspace: React.FC<
       memberClassification
     })
   }, [
+    activeTab,
     liveAttendanceRecords,
     liveSessionVisitors,
     liveSessions,
@@ -384,11 +412,35 @@ export const GatheringPlaceMonthlyReportWorkspace: React.FC<
     }
   }
 
+  const hasLoadedSignaturesRef = useRef(false)
+  const hasLoadedAdjustmentsRef = useRef(false)
+  const hasLoadedCorrectionsRef = useRef(false)
+
   useEffect(() => {
-    loadSignaturesAndReports()
-    loadAdjustments()
-    loadCorrections()
-  }, [user])
+    if (
+      (activeTab === 'workspace' || activeTab === 'history') &&
+      !hasLoadedSignaturesRef.current
+    ) {
+      hasLoadedSignaturesRef.current = true
+      void loadSignaturesAndReports()
+    }
+    if (
+      activeTab === 'adjustments' &&
+      adjustmentsViewMode !== 'corrections_only' &&
+      !hasLoadedAdjustmentsRef.current
+    ) {
+      hasLoadedAdjustmentsRef.current = true
+      void loadAdjustments()
+    }
+    if (
+      activeTab === 'adjustments' &&
+      adjustmentsViewMode !== 'adjustments_only' &&
+      !hasLoadedCorrectionsRef.current
+    ) {
+      hasLoadedCorrectionsRef.current = true
+      void loadCorrections()
+    }
+  }, [user, activeTab, adjustmentsViewMode])
 
   const handleReviewAdjustments = async (action: 'approve' | 'reject') => {
     if (!user || selectedAdjustmentIds.length === 0) return
@@ -641,6 +693,7 @@ export const GatheringPlaceMonthlyReportWorkspace: React.FC<
   ])
 
   const preflightDuplicates = useMemo(() => {
+    if (activeTab !== 'workspace') return []
     if (selectedUnitIds.length === 0) return []
     const effectiveUnits =
       duplicateReconciliationUnitFilter !== null
@@ -662,6 +715,7 @@ export const GatheringPlaceMonthlyReportWorkspace: React.FC<
       unitScopeIds: effectiveUnits
     })
   }, [
+    activeTab,
     selectedUnitIds,
     duplicateReconciliationUnitFilter,
     members,

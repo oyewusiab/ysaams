@@ -158,6 +158,33 @@ export const ReportingWorkspace: React.FC<ReportingWorkspaceProps> = ({
     'adjustments' | 'corrections' | 'reconciliation'
   >(initialAdjustmentsSubtab || resolveDefaultAdjustmentsSubtab())
 
+  const [visitedSections, setVisitedSections] = useState<
+    Set<'standard' | 'gathering_place' | 'individual_analytics' | 'adjustments'>
+  >(() => new Set([initialSection || 'standard']))
+
+  const [visitedAdjustmentsSubtabs, setVisitedAdjustmentsSubtabs] = useState<
+    Set<'adjustments' | 'corrections' | 'reconciliation'>
+  >(() => new Set([initialAdjustmentsSubtab || resolveDefaultAdjustmentsSubtab()]))
+
+  useEffect(() => {
+    setVisitedSections((prev) => {
+      if (prev.has(activeReportSection)) return prev
+      const next = new Set(prev)
+      next.add(activeReportSection)
+      return next
+    })
+  }, [activeReportSection])
+
+  useEffect(() => {
+    if (activeReportSection !== 'adjustments') return
+    setVisitedAdjustmentsSubtabs((prev) => {
+      if (prev.has(activeAdjustmentsSubtab)) return prev
+      const next = new Set(prev)
+      next.add(activeAdjustmentsSubtab)
+      return next
+    })
+  }, [activeReportSection, activeAdjustmentsSubtab])
+
   const [internalReconciliationContext, setInternalReconciliationContext] = useState<{
     searchQuery?: string
     selectedKeys?: string[]
@@ -171,6 +198,7 @@ export const ReportingWorkspace: React.FC<ReportingWorkspaceProps> = ({
   const userRef = useRef(user)
   userRef.current = user
   const lastLaunchNonceRef = useRef<number | undefined>(reconciliationLaunchContext?.nonce)
+  const hasLoadedGpReportsForReconRef = useRef(false)
 
   useEffect(() => {
     if (initialSection) {
@@ -206,8 +234,10 @@ export const ReportingWorkspace: React.FC<ReportingWorkspaceProps> = ({
       activeAdjustmentsSubtab === 'reconciliation' &&
       canAccessReconciliationSubtab &&
       currentUserId &&
-      userRef.current
+      userRef.current &&
+      !hasLoadedGpReportsForReconRef.current
     ) {
+      hasLoadedGpReportsForReconRef.current = true
       let active = true
       gatheringPlaceReportService
         .listReports(userRef.current)
@@ -352,11 +382,15 @@ export const ReportingWorkspace: React.FC<ReportingWorkspaceProps> = ({
     }
   }, [criteria, hasStakeWideReadAccess, reportUnitFilter])
 
-  // Auto-run when report type or period changes if no report has been generated yet
+  const hasLoadedStandardReportRef = useRef(false)
+
+  // Auto-run Standard Attendance Registers only when the 'standard' section is actually active
   useEffect(() => {
-    runReport()
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
+    if (activeReportSection === 'standard' && !hasLoadedStandardReportRef.current) {
+      hasLoadedStandardReportRef.current = true
+      void runReport()
+    }
+  }, [activeReportSection, runReport])
 
   // Handle Preset Save
   const handleSavePreset = (e: React.FormEvent) => {
@@ -667,9 +701,12 @@ export const ReportingWorkspace: React.FC<ReportingWorkspaceProps> = ({
         </div>
       )}
 
-      {/* Dynamic Report Module View */}
-      {activeReportSection === 'individual_analytics' ? (
-        <div>
+      {/* Dynamic Report Module View (Lazy-mounted on first visit & kept alive for instant tab switching) */}
+      {visitedSections.has('individual_analytics') && (
+        <div
+          hidden={activeReportSection !== 'individual_analytics'}
+          aria-hidden={activeReportSection !== 'individual_analytics'}
+        >
           {canAccessIndividualAnalytics ? (
             <IndividualParticipationAnalyticsView
               units={units}
@@ -686,8 +723,14 @@ export const ReportingWorkspace: React.FC<ReportingWorkspaceProps> = ({
             </div>
           )}
         </div>
-      ) : activeReportSection === 'adjustments' ? (
-        <div className="space-y-5">
+      )}
+
+      {visitedSections.has('adjustments') && (
+        <div
+          hidden={activeReportSection !== 'adjustments'}
+          aria-hidden={activeReportSection !== 'adjustments'}
+          className="space-y-5"
+        >
           {canAccessAdjustmentsSection ? (
             <>
               {/* Internal Sub-Navigation within Attendance Adjustments & Corrections */}
@@ -746,60 +789,65 @@ export const ReportingWorkspace: React.FC<ReportingWorkspaceProps> = ({
                 )}
               </div>
 
-              {activeAdjustmentsSubtab === 'reconciliation' ? (
-                canAccessReconciliationSubtab && user ? (
-                  <ParticipantReconciliationWorkspace
-                    caller={user}
-                    units={units}
-                    canIdentifyDuplicateParticipants={canIdentifyDuplicateParticipants}
-                    canMergeDuplicateParticipants={canMergeDuplicateParticipants}
-                    canReverseParticipantMerge={canReverseParticipantMerge}
-                    unitScopeIds={duplicateReconciliationUnitFilter}
-                    canViewVerifiedContact={isStakeLeader}
-                    reports={gpReportsForReconciliation}
-                    initialSearchQuery={internalReconciliationContext.searchQuery}
-                    initialSelectedKeys={internalReconciliationContext.selectedKeys}
-                    launchKey={internalReconciliationContext.nonce}
-                    onMergeCompleted={onReconciliationCompleted}
-                  />
-                ) : (
-                  <div className="p-8 text-center text-red-400 text-xs bg-slate-900 border border-slate-800 rounded-2xl">
-                    Access Restricted. Duplicate Reconciliation requires authorized leadership or unit permissions.
-                  </div>
-                )
-              ) : activeAdjustmentsSubtab === 'corrections' ? (
-                canAccessCorrectionsSubtab ? (
-                  <GatheringPlaceMonthlyReportWorkspace
-                    units={units}
-                    activities={activities}
-                    sessions={_sessions}
-                    members={members}
-                    usersList={usersList}
-                    initialTab="adjustments"
-                    adjustmentsViewMode="corrections_only"
-                    hideTopHeaderBar
-                    onNavigateToReconciliation={handleOpenReconciliation}
-                  />
-                ) : (
-                  <div className="p-8 text-center text-red-400 text-xs bg-slate-900 border border-slate-800 rounded-2xl">
-                    Access Restricted. Attendance Corrections require authorized leadership or clerk permissions.
-                  </div>
-                )
-              ) : canAccessAdjustmentsSubtab ? (
-                <GatheringPlaceMonthlyReportWorkspace
-                  units={units}
-                  activities={activities}
-                  sessions={_sessions}
-                  members={members}
-                  usersList={usersList}
-                  initialTab="adjustments"
-                  adjustmentsViewMode="adjustments_only"
-                  hideTopHeaderBar
-                  onNavigateToReconciliation={handleOpenReconciliation}
-                />
-              ) : (
-                <div className="p-8 text-center text-red-400 text-xs bg-slate-900 border border-slate-800 rounded-2xl">
-                  Access Restricted. Attendance Adjustments require authorized leadership or clerk permissions.
+              {visitedAdjustmentsSubtabs.has('reconciliation') && (
+                <div
+                  hidden={activeAdjustmentsSubtab !== 'reconciliation'}
+                  aria-hidden={activeAdjustmentsSubtab !== 'reconciliation'}
+                >
+                  {canAccessReconciliationSubtab && user ? (
+                    <ParticipantReconciliationWorkspace
+                      caller={user}
+                      units={units}
+                      canIdentifyDuplicateParticipants={canIdentifyDuplicateParticipants}
+                      canMergeDuplicateParticipants={canMergeDuplicateParticipants}
+                      canReverseParticipantMerge={canReverseParticipantMerge}
+                      unitScopeIds={duplicateReconciliationUnitFilter}
+                      canViewVerifiedContact={isStakeLeader}
+                      reports={gpReportsForReconciliation}
+                      initialSearchQuery={internalReconciliationContext.searchQuery}
+                      initialSelectedKeys={internalReconciliationContext.selectedKeys}
+                      launchKey={internalReconciliationContext.nonce}
+                      onMergeCompleted={onReconciliationCompleted}
+                    />
+                  ) : (
+                    <div className="p-8 text-center text-red-400 text-xs bg-slate-900 border border-slate-800 rounded-2xl">
+                      Access Restricted. Duplicate Reconciliation requires authorized leadership or unit permissions.
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {(visitedAdjustmentsSubtabs.has('adjustments') ||
+                visitedAdjustmentsSubtabs.has('corrections')) && (
+                <div
+                  hidden={activeAdjustmentsSubtab === 'reconciliation'}
+                  aria-hidden={activeAdjustmentsSubtab === 'reconciliation'}
+                >
+                  {activeAdjustmentsSubtab === 'corrections' && !canAccessCorrectionsSubtab ? (
+                    <div className="p-8 text-center text-red-400 text-xs bg-slate-900 border border-slate-800 rounded-2xl">
+                      Access Restricted. Attendance Corrections require authorized leadership or clerk permissions.
+                    </div>
+                  ) : activeAdjustmentsSubtab === 'adjustments' && !canAccessAdjustmentsSubtab ? (
+                    <div className="p-8 text-center text-red-400 text-xs bg-slate-900 border border-slate-800 rounded-2xl">
+                      Access Restricted. Attendance Adjustments require authorized leadership or clerk permissions.
+                    </div>
+                  ) : (
+                    <GatheringPlaceMonthlyReportWorkspace
+                      units={units}
+                      activities={activities}
+                      sessions={_sessions}
+                      members={members}
+                      usersList={usersList}
+                      initialTab="adjustments"
+                      adjustmentsViewMode={
+                        activeAdjustmentsSubtab === 'corrections'
+                          ? 'corrections_only'
+                          : 'adjustments_only'
+                      }
+                      hideTopHeaderBar
+                      onNavigateToReconciliation={handleOpenReconciliation}
+                    />
+                  )}
                 </div>
               )}
             </>
@@ -809,8 +857,13 @@ export const ReportingWorkspace: React.FC<ReportingWorkspaceProps> = ({
             </div>
           )}
         </div>
-      ) : activeReportSection === 'gathering_place' ? (
-        <div>
+      )}
+
+      {visitedSections.has('gathering_place') && (
+        <div
+          hidden={activeReportSection !== 'gathering_place'}
+          aria-hidden={activeReportSection !== 'gathering_place'}
+        >
           {canGenerateGatheringPlaceReport || canAccessGatheringPlace ? (
             <GatheringPlaceMonthlyReportWorkspace
               units={units}
@@ -829,9 +882,15 @@ export const ReportingWorkspace: React.FC<ReportingWorkspaceProps> = ({
             </div>
           )}
         </div>
-      ) : (
+      )}
+
+      {visitedSections.has('standard') && (
         /* Standard Reporting Workspace */
-        <div className="space-y-6">
+        <div
+          hidden={activeReportSection !== 'standard'}
+          aria-hidden={activeReportSection !== 'standard'}
+          className="space-y-6"
+        >
           {/* Printable Header - Visible only when printing */}
           <div className="hidden print:block mb-6 border-b-2 border-slate-900 pb-4">
             <h1 className="text-xl font-bold text-slate-900">Abeokuta Nigeria Obantoko Stake — YSA AMS</h1>

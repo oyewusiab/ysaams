@@ -106,59 +106,92 @@ function canCallerInitiateCorrection(caller: UserProfile): boolean {
   return false
 }
 
-export const attendanceCorrectionService = {
-  async listCorrections(): Promise<AttendanceCorrectionRecord[]> {
-    const { data, error } = await supabase
-      .from('attendance_corrections')
-      .select(`
-        *,
-        activity_sessions(session_title, session_date),
-        requester:user_profiles!attendance_corrections_requested_by_fkey(full_name)
-      `)
-      .order('created_at', { ascending: false })
+const CORRECTIONS_CACHE_TTL_MS = 45_000
+let correctionsCache: { timestamp: number; data: AttendanceCorrectionRecord[] } | null = null
+let correctionsInflight: Promise<AttendanceCorrectionRecord[]> | null = null
 
-    if (error) {
-      throw new Error(`Failed to fetch attendance corrections: ${error.message}`)
+export function invalidateCorrectionsCache(): void {
+  correctionsCache = null
+  correctionsInflight = null
+}
+
+export const attendanceCorrectionService = {
+  invalidateCorrectionsCache,
+
+  async listCorrections(forceRefresh = false): Promise<AttendanceCorrectionRecord[]> {
+    if (
+      !forceRefresh &&
+      correctionsCache &&
+      Date.now() - correctionsCache.timestamp < CORRECTIONS_CACHE_TTL_MS
+    ) {
+      return correctionsCache.data
+    }
+    if (!forceRefresh && correctionsInflight) {
+      return correctionsInflight
     }
 
-    return (data || []).map((row: any) => ({
-      id: row.id,
-      targetRecordType: row.target_record_type,
-      attendanceRecordId: row.attendance_record_id,
-      sessionVisitorId: row.session_visitor_id,
-      sessionId: row.session_id,
-      sessionTitle: row.activity_sessions?.session_title || 'Session',
-      sessionDate: row.activity_sessions?.session_date || '',
-      correctionType: row.correction_type as CorrectionType,
-      oldValues: row.old_values || {},
-      newValues: row.new_values || {},
-      targetMemberId: row.target_member_id,
-      targetUnitId: row.target_unit_id,
-      targetClassification: row.target_classification,
-      targetAttendeeName: row.target_attendee_name,
-      reason: row.reason,
-      status: row.status,
-      isAdminOverride: Boolean(row.is_admin_override),
-      requestedBy: row.requested_by,
-      requestedByName: row.requester?.full_name || 'Authorized Leader',
-      requestedByRole: row.requested_by_role,
-      consentExpiresAt: row.consent_expires_at,
-      verificationChannel: row.verification_channel || 'unverified',
-      verifiedContactMasked: row.verified_contact_masked,
-      channelOtpDispatchedAt: row.channel_otp_dispatched_at,
-      channelOtpExpiresAt: row.channel_otp_expires_at,
-      channelOtpAttempts: row.channel_otp_attempts ?? 0,
-      maxConsentAttempts: row.max_consent_attempts ?? 5,
-      consentAttempts: row.consent_attempts ?? 0,
-      participantResponse: row.participant_response,
-      participantResponseNote: row.participant_response_note,
-      consentedAt: row.consented_at,
-      consentEvidence: row.consent_evidence,
-      appliedAt: row.applied_at,
-      appliedBy: row.applied_by,
-      createdAt: row.created_at,
-      updatedAt: row.updated_at
-    }))
+    const requestPromise = (async () => {
+      const { data, error } = await supabase
+        .from('attendance_corrections')
+        .select(`
+          *,
+          activity_sessions(session_title, session_date),
+          requester:user_profiles!attendance_corrections_requested_by_fkey(full_name)
+        `)
+        .order('created_at', { ascending: false })
+
+      if (error) {
+        throw new Error(`Failed to fetch attendance corrections: ${error.message}`)
+      }
+
+      const mapped = (data || []).map((row: any) => ({
+        id: row.id,
+        targetRecordType: row.target_record_type,
+        attendanceRecordId: row.attendance_record_id,
+        sessionVisitorId: row.session_visitor_id,
+        sessionId: row.session_id,
+        sessionTitle: row.activity_sessions?.session_title || 'Session',
+        sessionDate: row.activity_sessions?.session_date || '',
+        correctionType: row.correction_type as CorrectionType,
+        oldValues: row.old_values || {},
+        newValues: row.new_values || {},
+        targetMemberId: row.target_member_id,
+        targetUnitId: row.target_unit_id,
+        targetClassification: row.target_classification,
+        targetAttendeeName: row.target_attendee_name,
+        reason: row.reason,
+        status: row.status,
+        isAdminOverride: Boolean(row.is_admin_override),
+        requestedBy: row.requested_by,
+        requestedByName: row.requester?.full_name || 'Authorized Leader',
+        requestedByRole: row.requested_by_role,
+        consentExpiresAt: row.consent_expires_at,
+        verificationChannel: row.verification_channel || 'unverified',
+        verifiedContactMasked: row.verified_contact_masked,
+        channelOtpDispatchedAt: row.channel_otp_dispatched_at,
+        channelOtpExpiresAt: row.channel_otp_expires_at,
+        channelOtpAttempts: row.channel_otp_attempts ?? 0,
+        maxConsentAttempts: row.max_consent_attempts ?? 5,
+        consentAttempts: row.consent_attempts ?? 0,
+        participantResponse: row.participant_response,
+        participantResponseNote: row.participant_response_note,
+        consentedAt: row.consented_at,
+        consentEvidence: row.consent_evidence,
+        appliedAt: row.applied_at,
+        appliedBy: row.applied_by,
+        createdAt: row.created_at,
+        updatedAt: row.updated_at
+      }))
+      correctionsCache = { timestamp: Date.now(), data: mapped }
+      return mapped
+    })()
+
+    correctionsInflight = requestPromise
+    try {
+      return await requestPromise
+    } finally {
+      correctionsInflight = null
+    }
   },
 
   async createCorrectionRequest(
@@ -193,6 +226,7 @@ export const attendanceCorrectionService = {
       throw new Error(error.message || 'Failed to create attendance correction request.')
     }
 
+    invalidateCorrectionsCache()
     return data as CreateAttendanceCorrectionResult
   },
 
@@ -277,6 +311,7 @@ export const attendanceCorrectionService = {
       throw new Error(error.message || 'Failed to submit participant consent response.')
     }
 
+    invalidateCorrectionsCache()
     return data as { success: boolean; status: string; error?: string; attemptsRemaining?: number }
   },
 
@@ -311,6 +346,7 @@ export const attendanceCorrectionService = {
       throw new Error(error.message || 'Failed to execute administrator override.')
     }
 
+    invalidateCorrectionsCache()
     return data as {
       success: boolean
       status: string
@@ -328,5 +364,6 @@ export const attendanceCorrectionService = {
     if (error) {
       throw new Error(error.message || 'Failed to cancel correction request.')
     }
+    invalidateCorrectionsCache()
   }
 }

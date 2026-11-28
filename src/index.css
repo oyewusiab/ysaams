@@ -448,3 +448,19 @@ select.dark-form-select option:hover,
   color: #64748b !important;
 }
 
+/* =============================================================================
+   Reporting Workspace Layout & Paint Containment
+   Isolates layout, style, and paint work across large table and card regions
+   ============================================================================= */
+.report-contain-section {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 420px;
+}
+
+@supports not (content-visibility: auto) {
+  .report-contain-section {
+    contain: layout style paint;
+  }
+}
+
+

@@ -24,7 +24,20 @@ export interface SessionEligibilityResult {
   reason?: string
 }
 
+const ADJUSTMENTS_CACHE_TTL_MS = 45_000
+const adjustmentsCache = new Map<
+  string,
+  { timestamp: number; data: AttendanceAdjustment[] }
+>()
+const adjustmentsInflight = new Map<string, Promise<AttendanceAdjustment[]>>()
+
+export function invalidateAdjustmentsCache(): void {
+  adjustmentsCache.clear()
+  adjustmentsInflight.clear()
+}
+
 export const attendanceAdjustmentService = {
+  invalidateAdjustmentsCache,
   /**
    * Validates whether an activity session actually occurred and is eligible for adjustments.
    * Excludes cancelled, postponed, draft, or future sessions.
@@ -226,6 +239,7 @@ export const attendanceAdjustmentService = {
         throw new Error(`Failed to submit attendance adjustment: ${error.message}`)
       }
 
+      invalidateAdjustmentsCache()
       return {
         success: true,
         batchId: data?.batch_id || `batch-${Date.now()}`,
@@ -272,6 +286,7 @@ export const attendanceAdjustmentService = {
         throw new Error(`Failed to review attendance adjustments: ${error.message}`)
       }
 
+      invalidateAdjustmentsCache()
       return {
         success: true,
         count: data?.count || adjustmentIds.length,
@@ -291,74 +306,99 @@ export const attendanceAdjustmentService = {
   async listAdjustments(params?: {
     status?: AdjustmentStatus
     sessionId?: string
+    forceRefresh?: boolean
   }): Promise<AttendanceAdjustment[]> {
-    try {
-      let query = supabase
-        .from('attendance_adjustments')
-        .select(`
-          id,
-          session_id,
-          member_id,
-          adjustment_type,
-          class_name,
-          status,
-          requested_by,
-          requested_at,
-          reviewed_by,
-          reviewed_at,
-          applied_by,
-          applied_at,
-          reason,
-          review_comment,
-          batch_id,
-          affected_record_id,
-          metadata,
-          created_at,
-          updated_at
-        `)
-        .order('created_at', { ascending: false })
-
-      if (params?.status) {
-        query = query.eq('status', params.status)
+    const cacheKey = `${params?.status || 'all'}|${params?.sessionId || 'all'}`
+    const forceRefresh = Boolean(params?.forceRefresh)
+    if (!forceRefresh) {
+      const hit = adjustmentsCache.get(cacheKey)
+      if (hit && Date.now() - hit.timestamp < ADJUSTMENTS_CACHE_TTL_MS) {
+        return hit.data
       }
-      if (params?.sessionId) {
-        query = query.eq('session_id', params.sessionId)
+      const pending = adjustmentsInflight.get(cacheKey)
+      if (pending) {
+        return pending
       }
+    }
 
-      const { data, error } = await query
+    const requestPromise = (async () => {
+      try {
+        let query = supabase
+          .from('attendance_adjustments')
+          .select(`
+            id,
+            session_id,
+            member_id,
+            adjustment_type,
+            class_name,
+            status,
+            requested_by,
+            requested_at,
+            reviewed_by,
+            reviewed_at,
+            applied_by,
+            applied_at,
+            reason,
+            review_comment,
+            batch_id,
+            affected_record_id,
+            metadata,
+            created_at,
+            updated_at
+          `)
+          .order('created_at', { ascending: false })
 
-      if (error) {
-        console.warn('Could not fetch attendance adjustments from database:', error.message)
+        if (params?.status) {
+          query = query.eq('status', params.status)
+        }
+        if (params?.sessionId) {
+          query = query.eq('session_id', params.sessionId)
+        }
+
+        const { data, error } = await query
+
+        if (error) {
+          console.warn('Could not fetch attendance adjustments from database:', error.message)
+          return []
+        }
+
+        const mapped = (data || []).map((row: any) => ({
+          id: row.id,
+          sessionId: row.session_id,
+          memberId: row.member_id,
+          adjustmentType: row.adjustment_type,
+          className: row.class_name,
+          status: row.status,
+          requestedBy: row.requested_by,
+          requestedAt: row.requested_at,
+          reviewedBy: row.reviewed_by,
+          reviewedAt: row.reviewed_at,
+          appliedBy: row.applied_by,
+          appliedAt: row.applied_at,
+          reason: row.reason,
+          reviewComment: row.review_comment,
+          batchId: row.batch_id,
+          affectedRecordId: row.affected_record_id,
+          metadata: row.metadata || {},
+          sessionTitle: row.metadata?.session_title,
+          sessionDate: row.metadata?.session_date,
+          memberName: row.metadata?.member_name,
+          unitId: row.metadata?.home_unit_id,
+          createdAt: row.created_at,
+          updatedAt: row.updated_at
+        }))
+        adjustmentsCache.set(cacheKey, { timestamp: Date.now(), data: mapped })
+        return mapped
+      } catch {
         return []
       }
+    })()
 
-      return (data || []).map((row: any) => ({
-        id: row.id,
-        sessionId: row.session_id,
-        memberId: row.member_id,
-        adjustmentType: row.adjustment_type,
-        className: row.class_name,
-        status: row.status,
-        requestedBy: row.requested_by,
-        requestedAt: row.requested_at,
-        reviewedBy: row.reviewed_by,
-        reviewedAt: row.reviewed_at,
-        appliedBy: row.applied_by,
-        appliedAt: row.applied_at,
-        reason: row.reason,
-        reviewComment: row.review_comment,
-        batchId: row.batch_id,
-        affectedRecordId: row.affected_record_id,
-        metadata: row.metadata || {},
-        sessionTitle: row.metadata?.session_title,
-        sessionDate: row.metadata?.session_date,
-        memberName: row.metadata?.member_name,
-        unitId: row.metadata?.home_unit_id,
-        createdAt: row.created_at,
-        updatedAt: row.updated_at
-      }))
-    } catch {
-      return []
+    adjustmentsInflight.set(cacheKey, requestPromise)
+    try {
+      return await requestPromise
+    } finally {
+      adjustmentsInflight.delete(cacheKey)
     }
   }
 }

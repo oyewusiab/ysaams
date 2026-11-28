@@ -91,12 +91,15 @@ export const IndividualParticipationAnalyticsView: React.FC<
     label: string
   } | null>(null)
 
+  const [rosterPage, setRosterPage] = useState(1)
+  const ROSTER_PAGE_SIZE = 50
+
   const duplicateSuggestions = useMemo(() => {
     if (!canIdentifyDuplicateParticipants) return []
     const attendanceFromResult = (result?.allMatchingRecords || []).map((r) => ({
       id: r.recordId,
       sessionId: r.sessionId,
-      memberId: null,
+      memberId: r.participantKey?.startsWith('member:') ? r.participantKey.slice(7) : null,
       attendeeName: r.attendeeName,
       isNonMember: r.classification === 'non_member',
       unitId: r.unitId,
@@ -184,6 +187,18 @@ export const IndividualParticipationAnalyticsView: React.FC<
     if (!result) return []
     return result.profiles.filter((p) => comparisonKeys.includes(p.participantKey))
   }, [result, comparisonKeys])
+
+  const totalRosterPages = Math.max(
+    1,
+    Math.ceil((result?.profiles.length || 0) / ROSTER_PAGE_SIZE)
+  )
+
+  const paginatedProfiles = useMemo(() => {
+    const all = result?.profiles || []
+    const safePage = Math.min(rosterPage, Math.max(1, Math.ceil(all.length / ROSTER_PAGE_SIZE)))
+    const start = (safePage - 1) * ROSTER_PAGE_SIZE
+    return all.slice(start, start + ROSTER_PAGE_SIZE)
+  }, [result?.profiles, rosterPage])
 
   const drilldownRecords = useMemo(() => {
     if (!result) return []
@@ -903,7 +918,7 @@ export const IndividualParticipationAnalyticsView: React.FC<
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-800">
-                {(result?.profiles || []).map((p) => {
+                {paginatedProfiles.map((p) => {
                   const isCompared = comparisonKeys.includes(p.participantKey)
                   const isSelected = selectedProfile?.participantKey === p.participantKey
                   return (
@@ -967,6 +982,39 @@ export const IndividualParticipationAnalyticsView: React.FC<
               </tbody>
             </table>
           </div>
+          {totalRosterPages > 1 && (
+            <div className="px-5 py-3 bg-slate-950/60 border-t border-slate-800 flex items-center justify-between text-xs text-slate-400 no-print">
+              <span>
+                Showing {(Math.min(rosterPage, totalRosterPages) - 1) * ROSTER_PAGE_SIZE + 1}–
+                {Math.min(
+                  Math.min(rosterPage, totalRosterPages) * ROSTER_PAGE_SIZE,
+                  result?.profiles.length || 0
+                )}{' '}
+                of {result?.profiles.length || 0} participants
+              </span>
+              <div className="flex items-center space-x-2">
+                <button
+                  type="button"
+                  disabled={rosterPage <= 1}
+                  onClick={() => setRosterPage((p) => Math.max(1, p - 1))}
+                  className="px-2.5 py-1 bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-white rounded cursor-pointer"
+                >
+                  Previous
+                </button>
+                <span className="text-slate-300">
+                  Page {Math.min(rosterPage, totalRosterPages)} of {totalRosterPages}
+                </span>
+                <button
+                  type="button"
+                  disabled={rosterPage >= totalRosterPages}
+                  onClick={() => setRosterPage((p) => Math.min(totalRosterPages, p + 1))}
+                  className="px-2.5 py-1 bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-white rounded cursor-pointer"
+                >
+                  Next
+                </button>
+              </div>
+            </div>
+          )}
         </div>
 
         {/* Drill-Down Attendance Records Drawer */}

@@ -179,6 +179,11 @@ export const ParticipantReconciliationWorkspace: React.FC<
     })
   }, [participants, cases, unitScopeIds])
 
+  const [suggestionsPage, setSuggestionsPage] = useState(1)
+  const [manualPage, setManualPage] = useState(1)
+  const SUGGESTIONS_PAGE_SIZE = 20
+  const MANUAL_PAGE_SIZE = 40
+
   const filteredSuggestions = useMemo(() => {
     const q = suggestionSearch.trim().toLowerCase()
     return suggestions.filter((s) => {
@@ -190,6 +195,17 @@ export const ParticipantReconciliationWorkspace: React.FC<
       return true
     })
   }, [suggestions, confidenceFilter, suggestionSearch])
+
+  const totalSuggestionPages = Math.max(
+    1,
+    Math.ceil(filteredSuggestions.length / SUGGESTIONS_PAGE_SIZE)
+  )
+
+  const paginatedSuggestions = useMemo(() => {
+    const safePage = Math.min(suggestionsPage, totalSuggestionPages)
+    const start = (safePage - 1) * SUGGESTIONS_PAGE_SIZE
+    return filteredSuggestions.slice(start, start + SUGGESTIONS_PAGE_SIZE)
+  }, [filteredSuggestions, suggestionsPage, totalSuggestionPages])
 
   const filteredManualParticipants = useMemo(() => {
     const q = manualSearch.trim().toLowerCase()
@@ -203,6 +219,17 @@ export const ParticipantReconciliationWorkspace: React.FC<
       return true
     })
   }, [participants, manualSearch, manualUnitFilter, manualClassFilter])
+
+  const totalManualPages = Math.max(
+    1,
+    Math.ceil(filteredManualParticipants.length / MANUAL_PAGE_SIZE)
+  )
+
+  const paginatedManualParticipants = useMemo(() => {
+    const safePage = Math.min(manualPage, totalManualPages)
+    const start = (safePage - 1) * MANUAL_PAGE_SIZE
+    return filteredManualParticipants.slice(start, start + MANUAL_PAGE_SIZE)
+  }, [filteredManualParticipants, manualPage, totalManualPages])
 
   const selectedManualParticipants = useMemo(() => {
     const map = new Map(participants.map((p) => [p.key, p]))
@@ -453,96 +480,137 @@ export const ParticipantReconciliationWorkspace: React.FC<
               <strong>Manual Identification</strong> to compare any participants directly.
             </div>
           ) : (
-            <div className="grid grid-cols-1 gap-3">
-              {filteredSuggestions.map((s) => (
-                <div
-                  key={s.fingerprint}
-                  className="p-4 rounded-2xl bg-slate-900 border border-slate-800 flex flex-col lg:flex-row lg:items-center justify-between gap-4"
-                >
-                  <div className="space-y-2">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span
-                        className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase border ${
-                          s.confidenceLevel === 'high'
-                            ? 'bg-emerald-950 border-emerald-600 text-emerald-300'
-                            : s.confidenceLevel === 'medium'
-                            ? 'bg-amber-950 border-amber-600 text-amber-300'
-                            : 'bg-slate-800 border-slate-600 text-slate-300'
-                        }`}
-                      >
-                        Suggestion: {s.confidenceLevel} ({s.confidenceScore}%)
-                      </span>
-                      <span className="text-[11px] text-slate-400">
-                        Est. Distinct Sessions: <strong className="text-white">{s.combinedDistinctSessionsEstimate}</strong>{' '}
-                        {s.overlappingSessionsCount > 0 && (
-                          <span className="text-amber-300">
-                            ({s.overlappingSessionsCount} overlapping session check-in)
-                          </span>
-                        )}
-                      </span>
-                    </div>
-
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                      {s.participants.map((p) => (
-                        <div
-                          key={p.key}
-                          className="p-2.5 rounded-xl bg-slate-950 border border-slate-800 flex items-center justify-between gap-2"
+            <div className="space-y-3 report-contain-section">
+              <div className="grid grid-cols-1 gap-3">
+                {paginatedSuggestions.map((s) => (
+                  <div
+                    key={s.fingerprint}
+                    className="p-4 rounded-2xl bg-slate-900 border border-slate-800 flex flex-col lg:flex-row lg:items-center justify-between gap-4"
+                  >
+                    <div className="space-y-2">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span
+                          className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase border ${
+                            s.confidenceLevel === 'high'
+                              ? 'bg-emerald-950 border-emerald-600 text-emerald-300'
+                              : s.confidenceLevel === 'medium'
+                              ? 'bg-amber-950 border-amber-600 text-amber-300'
+                              : 'bg-slate-800 border-slate-600 text-slate-300'
+                          }`}
                         >
-                          <div>
-                            <div className="font-bold text-white">{p.fullName}</div>
-                            <div className="text-[11px] text-slate-400">
-                              {p.homeUnitName} &middot;{' '}
-                              <span className="uppercase">{p.membershipClassification}</span>
+                          Suggestion: {s.confidenceLevel} ({s.confidenceScore}%)
+                        </span>
+                        <span className="text-[11px] text-slate-400">
+                          Est. Distinct Sessions: <strong className="text-white">{s.combinedDistinctSessionsEstimate}</strong>{' '}
+                          {s.overlappingSessionsCount > 0 && (
+                            <span className="text-amber-300">
+                              ({s.overlappingSessionsCount} overlapping session check-in)
+                            </span>
+                          )}
+                        </span>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        {s.participants.map((p) => (
+                          <div
+                            key={p.key}
+                            className="p-2.5 rounded-xl bg-slate-950 border border-slate-800 flex items-center justify-between gap-2"
+                          >
+                            <div>
+                              <div className="font-bold text-white">{p.fullName}</div>
+                              <div className="text-[11px] text-slate-400">
+                                {p.homeUnitName} &middot;{' '}
+                                <span className="uppercase">{p.membershipClassification}</span>
+                              </div>
+                            </div>
+                            <div className="text-right font-mono text-[11px] text-emerald-300">
+                              {p.distinctSessionsAttended} sess.
                             </div>
                           </div>
-                          <div className="text-right font-mono text-[11px] text-emerald-300">
-                            {p.distinctSessionsAttended} sess.
-                          </div>
-                        </div>
-                      ))}
+                        ))}
+                      </div>
+
+                      <div className="flex flex-wrap gap-1.5">
+                        {s.reasons.map((r) => (
+                          <span
+                            key={r.code}
+                            className="px-2 py-0.5 rounded bg-slate-800 text-slate-300 text-[10px]"
+                          >
+                            {r.label}
+                          </span>
+                        ))}
+                      </div>
                     </div>
 
-                    <div className="flex flex-wrap gap-1.5">
-                      {s.reasons.map((r) => (
-                        <span
-                          key={r.code}
-                          className="px-2 py-0.5 rounded bg-slate-800 text-slate-300 text-[10px]"
-                        >
-                          {r.label}
-                        </span>
-                      ))}
+                    <div className="flex flex-wrap lg:flex-col gap-2 flex-shrink-0">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setComparisonState({
+                            isOpen: true,
+                            participants: s.participants,
+                            source: 'system_suggested',
+                            existingCaseId: s.existingCase?.id || null,
+                            confidenceScore: s.confidenceScore,
+                            confidenceLevel: s.confidenceLevel,
+                            matchReasons: s.reasons
+                          })
+                        }
+                        className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold cursor-pointer flex items-center justify-center gap-1.5"
+                      >
+                        <GitCompare className="w-3.5 h-3.5" />
+                        <span>Compare &amp; Reconcile</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleQuickDismiss(s)}
+                        className="px-4 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 font-semibold cursor-pointer"
+                      >
+                        Not a Duplicate
+                      </button>
                     </div>
                   </div>
+                ))}
+              </div>
 
-                  <div className="flex flex-wrap lg:flex-col gap-2 flex-shrink-0">
+              {totalSuggestionPages > 1 && (
+                <div className="px-4 py-3 rounded-xl bg-slate-900 border border-slate-800 flex items-center justify-between text-xs text-slate-400">
+                  <span>
+                    Showing{' '}
+                    {(Math.min(suggestionsPage, totalSuggestionPages) - 1) * SUGGESTIONS_PAGE_SIZE + 1}
+                    –
+                    {Math.min(
+                      Math.min(suggestionsPage, totalSuggestionPages) * SUGGESTIONS_PAGE_SIZE,
+                      filteredSuggestions.length
+                    )}{' '}
+                    of {filteredSuggestions.length} suggestions
+                  </span>
+                  <div className="flex items-center space-x-2">
                     <button
                       type="button"
-                      onClick={() =>
-                        setComparisonState({
-                          isOpen: true,
-                          participants: s.participants,
-                          source: 'system_suggested',
-                          existingCaseId: s.existingCase?.id || null,
-                          confidenceScore: s.confidenceScore,
-                          confidenceLevel: s.confidenceLevel,
-                          matchReasons: s.reasons
-                        })
-                      }
-                      className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold cursor-pointer flex items-center justify-center gap-1.5"
+                      disabled={suggestionsPage <= 1}
+                      onClick={() => setSuggestionsPage((p) => Math.max(1, p - 1))}
+                      className="px-2.5 py-1 bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-white rounded cursor-pointer"
                     >
-                      <GitCompare className="w-3.5 h-3.5" />
-                      <span>Compare &amp; Reconcile</span>
+                      Previous
                     </button>
+                    <span className="text-slate-300">
+                      Page {Math.min(suggestionsPage, totalSuggestionPages)} of{' '}
+                      {totalSuggestionPages}
+                    </span>
                     <button
                       type="button"
-                      onClick={() => handleQuickDismiss(s)}
-                      className="px-4 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 font-semibold cursor-pointer"
+                      disabled={suggestionsPage >= totalSuggestionPages}
+                      onClick={() =>
+                        setSuggestionsPage((p) => Math.min(totalSuggestionPages, p + 1))
+                      }
+                      className="px-2.5 py-1 bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-white rounded cursor-pointer"
                     >
-                      Not a Duplicate
+                      Next
                     </button>
                   </div>
                 </div>
-              ))}
+              )}
             </div>
           )}
         </div>
@@ -665,7 +733,7 @@ export const ParticipantReconciliationWorkspace: React.FC<
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-800">
-                {filteredManualParticipants.slice(0, 80).map((p) => {
+                {paginatedManualParticipants.map((p) => {
                   const isSelected = selectedManualKeys.includes(p.key)
                   return (
                     <tr key={p.key} className={isSelected ? 'bg-indigo-950/30' : 'hover:bg-slate-800/40'}>
@@ -713,6 +781,40 @@ export const ParticipantReconciliationWorkspace: React.FC<
                 )}
               </tbody>
             </table>
+            {totalManualPages > 1 && (
+              <div className="px-4 py-3 bg-slate-950/60 border-t border-slate-800 flex items-center justify-between text-xs text-slate-400">
+                <span>
+                  Showing{' '}
+                  {(Math.min(manualPage, totalManualPages) - 1) * MANUAL_PAGE_SIZE + 1}–
+                  {Math.min(
+                    Math.min(manualPage, totalManualPages) * MANUAL_PAGE_SIZE,
+                    filteredManualParticipants.length
+                  )}{' '}
+                  of {filteredManualParticipants.length} participants
+                </span>
+                <div className="flex items-center space-x-2">
+                  <button
+                    type="button"
+                    disabled={manualPage <= 1}
+                    onClick={() => setManualPage((p) => Math.max(1, p - 1))}
+                    className="px-2.5 py-1 bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-white rounded cursor-pointer"
+                  >
+                    Previous
+                  </button>
+                  <span className="text-slate-300">
+                    Page {Math.min(manualPage, totalManualPages)} of {totalManualPages}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={manualPage >= totalManualPages}
+                    onClick={() => setManualPage((p) => Math.min(totalManualPages, p + 1))}
+                    className="px-2.5 py-1 bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-white rounded cursor-pointer"
+                  >
+                    Next
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         </div>
       )}

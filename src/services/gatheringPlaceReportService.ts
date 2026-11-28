@@ -781,6 +781,45 @@ export function compareReportVersions(
   }
 }
 
+const GP_CACHE_TTL_MS = 45_000
+
+interface CachedMonthAttendancePayload {
+  timestamp: number
+  data: {
+    attendanceRecords: AttendanceRecord[]
+    sessionVisitors: SessionVisitor[]
+    sessions: ActivitySession[]
+  }
+}
+
+const monthAttendanceCache = new Map<string, CachedMonthAttendancePayload>()
+const monthAttendanceInflight = new Map<
+  string,
+  Promise<{
+    attendanceRecords: AttendanceRecord[]
+    sessionVisitors: SessionVisitor[]
+    sessions: ActivitySession[]
+  }>
+>()
+
+const reportsListCache = new Map<
+  string,
+  { timestamp: number; data: GatheringPlaceMonthlyReport[] }
+>()
+const reportsListInflight = new Map<string, Promise<GatheringPlaceMonthlyReport[]>>()
+
+let signaturesCache: { timestamp: number; data: StakeLeaderSignature[] } | null = null
+let signaturesInflight: Promise<StakeLeaderSignature[]> | null = null
+
+export function invalidateGatheringPlaceCache(): void {
+  monthAttendanceCache.clear()
+  monthAttendanceInflight.clear()
+  reportsListCache.clear()
+  reportsListInflight.clear()
+  signaturesCache = null
+  signaturesInflight = null
+}
+
 export const gatheringPlaceReportService = {
   /**
    * Helper calculation methods
@@ -791,6 +830,7 @@ export const gatheringPlaceReportService = {
   normalizeReportItemsByUnit,
   resolveReportManagementAccess,
   compareReportVersions,
+  invalidateGatheringPlaceCache,
 
   /**
    * Fetches real month attendance records, visitors, and sessions from database.
@@ -799,236 +839,303 @@ export const gatheringPlaceReportService = {
    */
   async fetchMonthAttendanceData(
     year: number,
-    month: number
+    month: number,
+    options?: {
+      units?: StakeUnit[]
+      members?: MemberRecord[]
+      forceRefresh?: boolean
+    }
   ): Promise<{
     attendanceRecords: AttendanceRecord[]
     sessionVisitors: SessionVisitor[]
     sessions: ActivitySession[]
   }> {
-    const monthStr = String(month).padStart(2, '0')
-    const startDate = `${year}-${monthStr}-01`
-    const lastDay = new Date(year, month, 0).getDate()
-    const endDate = `${year}-${monthStr}-${String(lastDay).padStart(2, '0')}`
+    const cacheKey = `${year}-${String(month).padStart(2, '0')}`
+    const forceRefresh = Boolean(options?.forceRefresh)
 
-    // 1. Fetch sessions for the month
-    const { data: rawSessions, error: sessionsErr } = await supabase
-      .from('activity_sessions')
-      .select('id, activity_id, session_title, session_date, start_time, scheduled_end_time, status, participating_units, class_options, activities(title, category, class_options)')
-      .gte('session_date', startDate)
-      .lte('session_date', endDate)
-
-    if (sessionsErr) {
-      throw new Error(`Failed to fetch sessions: ${sessionsErr.message}`)
+    if (!forceRefresh) {
+      const hit = monthAttendanceCache.get(cacheKey)
+      if (hit && Date.now() - hit.timestamp < GP_CACHE_TTL_MS) {
+        return hit.data
+      }
+      const pending = monthAttendanceInflight.get(cacheKey)
+      if (pending) {
+        return pending
+      }
     }
 
-    const sessions: ActivitySession[] = (rawSessions || []).map((s: any) => ({
-      id: s.id,
-      activityId: s.activity_id,
-      activityTitle: s.activities?.title || s.session_title,
-      activityCategory: s.activities?.category,
-      classOptions: s.class_options || s.activities?.class_options,
-      sessionTitle: s.session_title,
-      sessionDate: s.session_date,
-      startTime: s.start_time,
-      scheduledEndTime: s.scheduled_end_time,
-      status: s.status,
-      maxTerminals: 1,
-      timezone: 'Africa/Lagos',
-      visitorRegistrationEnabled: true,
-      createdAt: s.session_date
-    }))
+    const requestPromise = (async () => {
+      const monthStr = String(month).padStart(2, '0')
+      const startDate = `${year}-${monthStr}-01`
+      const lastDay = new Date(year, month, 0).getDate()
+      const endDate = `${year}-${monthStr}-${String(lastDay).padStart(2, '0')}`
 
-    const sessionIds = sessions.map((s) => s.id)
-    if (sessionIds.length === 0) {
-      return { sessions: [], attendanceRecords: [], sessionVisitors: [] }
-    }
+      // 1. Fetch sessions for the month
+      const { data: rawSessions, error: sessionsErr } = await supabase
+        .from('activity_sessions')
+        .select(
+          'id, activity_id, session_title, session_date, start_time, scheduled_end_time, status, participating_units, class_options, activities(title, category, class_options)'
+        )
+        .gte('session_date', startDate)
+        .lte('session_date', endDate)
 
-    // 2. Fetch attendance records in batches for all session IDs (handles large monthly sets without PostgREST 1000-row limit truncation)
-    const BATCH_SIZE = 1000
-    let allRawAttendance: any[] = []
-    let from = 0
-    let hasMore = true
+      if (sessionsErr) {
+        throw new Error(`Failed to fetch sessions: ${sessionsErr.message}`)
+      }
 
-    while (hasMore) {
-      let { data: pageData, error: pageErr }: { data: any[] | null; error: any } = await supabase
-        .from('attendance_records')
-        .select('id, session_id, member_id, recorded_unit_id, selected_class, additional_classes, check_in_time, created_at, is_voided, voided_at, voided_by, void_reason, adjustment_id, is_manual_adjustment')
-        .in('session_id', sessionIds)
-        .range(from, from + BATCH_SIZE - 1)
+      const sessions: ActivitySession[] = (rawSessions || []).map((s: any) => ({
+        id: s.id,
+        activityId: s.activity_id,
+        activityTitle: s.activities?.title || s.session_title,
+        activityCategory: s.activities?.category,
+        classOptions: s.class_options || s.activities?.class_options,
+        sessionTitle: s.session_title,
+        sessionDate: s.session_date,
+        startTime: s.start_time,
+        scheduledEndTime: s.scheduled_end_time,
+        status: s.status,
+        maxTerminals: 1,
+        timezone: 'Africa/Lagos',
+        visitorRegistrationEnabled: true,
+        createdAt: s.session_date
+      }))
 
-      if (pageErr && pageErr.message.toLowerCase().includes('additional_classes')) {
-        const fallbackPage = await supabase
+      const sessionIds = sessions.map((s) => s.id)
+      if (sessionIds.length === 0) {
+        const emptyResult = { sessions: [], attendanceRecords: [], sessionVisitors: [] }
+        monthAttendanceCache.set(cacheKey, { timestamp: Date.now(), data: emptyResult })
+        return emptyResult
+      }
+
+      // 2. Fetch attendance records in batches for all session IDs (handles large monthly sets without PostgREST 1000-row limit truncation)
+      const BATCH_SIZE = 1000
+      let allRawAttendance: any[] = []
+      let from = 0
+      let hasMore = true
+
+      while (hasMore) {
+        let { data: pageData, error: pageErr }: { data: any[] | null; error: any } = await supabase
           .from('attendance_records')
-          .select('id, session_id, member_id, recorded_unit_id, selected_class, check_in_time, created_at, is_voided, voided_at, voided_by, void_reason, adjustment_id, is_manual_adjustment')
+          .select(
+            'id, session_id, member_id, recorded_unit_id, selected_class, additional_classes, check_in_time, created_at, is_voided, voided_at, voided_by, void_reason, adjustment_id, is_manual_adjustment'
+          )
           .in('session_id', sessionIds)
           .range(from, from + BATCH_SIZE - 1)
-        pageData = (fallbackPage.data as any[] | null) || null
-        pageErr = fallbackPage.error
-      }
 
-      if (pageErr) {
-        throw new Error(`Failed to fetch attendance records: ${pageErr.message}`)
-      }
-
-      if (pageData && pageData.length > 0) {
-        allRawAttendance = allRawAttendance.concat(pageData)
-        if (pageData.length < BATCH_SIZE) {
-          hasMore = false
-        } else {
-          from += BATCH_SIZE
-        }
-      } else {
-        hasMore = false
-      }
-    }
-
-    // 3. Fetch member profiles for attendees (un-nested, robust lookup)
-    const memberIds = Array.from(
-      new Set(allRawAttendance.map((a: any) => a.member_id).filter(Boolean))
-    )
-    const memberMap = new Map<string, { id: string; full_name: string; preferred_name?: string; home_unit_id: string }>()
-    if (memberIds.length > 0) {
-      // Chunk member queries in batches of 500
-      for (let i = 0; i < memberIds.length; i += 500) {
-        const chunk = memberIds.slice(i, i + 500)
-        const { data: rawMembers, error: membersErr } = await supabase
-          .from('members')
-          .select('id, full_name, preferred_name, home_unit_id')
-          .in('id', chunk)
-
-        if (membersErr) {
-          throw new Error(`Failed to fetch member details: ${membersErr.message}`)
-        }
-        ;(rawMembers || []).forEach((m: any) => memberMap.set(m.id, m))
-      }
-    }
-
-    // 4. Fetch stake units to map unit names reliably
-    const { data: rawUnits, error: unitsErr } = await supabase
-      .from('stake_units')
-      .select('id, unit_name')
-
-    if (unitsErr) {
-      throw new Error(`Failed to fetch stake units: ${unitsErr.message}`)
-    }
-    const unitMap = new Map<string, string>()
-    ;(rawUnits || []).forEach((u: any) => unitMap.set(u.id, u.unit_name))
-
-    // 4b. Fetch applied adjustments for these sessions to guarantee zero-drop parity
-    try {
-      const { data: appliedAdjustments } = await supabase
-        .from('attendance_adjustments')
-        .select('id, session_id, member_id, adjustment_type, class_name, status, affected_record_id, metadata')
-        .in('session_id', sessionIds)
-        .eq('status', 'applied')
-
-      if (appliedAdjustments && appliedAdjustments.length > 0) {
-        appliedAdjustments.forEach((adj: any) => {
-          if (adj.adjustment_type === 'add_attendance') {
-            const exists = allRawAttendance.some(
-              (r) =>
-                !r.is_voided &&
-                (r.adjustment_id === adj.id ||
-                  (r.session_id === adj.session_id && r.member_id === adj.member_id))
+        if (pageErr && pageErr.message.toLowerCase().includes('additional_classes')) {
+          const fallbackPage = await supabase
+            .from('attendance_records')
+            .select(
+              'id, session_id, member_id, recorded_unit_id, selected_class, check_in_time, created_at, is_voided, voided_at, voided_by, void_reason, adjustment_id, is_manual_adjustment'
             )
-            if (!exists) {
-              allRawAttendance.push({
-                id: adj.affected_record_id || `adj-${adj.id}`,
-                session_id: adj.session_id,
-                member_id: adj.member_id,
-                recorded_unit_id: adj.metadata?.home_unit_id,
-                selected_class: adj.class_name,
-                check_in_time: adj.metadata?.session_date || new Date().toISOString(),
-                created_at: adj.metadata?.session_date || new Date().toISOString(),
-                is_voided: false,
-                adjustment_id: adj.id,
-                is_manual_adjustment: true
-              })
-            }
-          } else if (adj.adjustment_type === 'remove_attendance') {
-            allRawAttendance.forEach((r) => {
-              if (
-                r.session_id === adj.session_id &&
-                r.member_id === adj.member_id &&
-                !r.is_voided
-              ) {
-                r.is_voided = true
-                r.void_reason = 'Applied adjustment removal'
-                r.adjustment_id = adj.id
-              }
-            })
+            .in('session_id', sessionIds)
+            .range(from, from + BATCH_SIZE - 1)
+          pageData = (fallbackPage.data as any[] | null) || null
+          pageErr = fallbackPage.error
+        }
+
+        if (pageErr) {
+          throw new Error(`Failed to fetch attendance records: ${pageErr.message}`)
+        }
+
+        if (pageData && pageData.length > 0) {
+          allRawAttendance = allRawAttendance.concat(pageData)
+          if (pageData.length < BATCH_SIZE) {
+            hasMore = false
+          } else {
+            from += BATCH_SIZE
           }
+        } else {
+          hasMore = false
+        }
+      }
+
+      // 3. Resolve member profiles (reuse already-fetched members prop if provided, querying only missing IDs)
+      const memberMap = new Map<
+        string,
+        { id: string; full_name: string; preferred_name?: string; home_unit_id: string }
+      >()
+      if (options?.members && options.members.length > 0) {
+        options.members.forEach((m) => {
+          memberMap.set(m.id, {
+            id: m.id,
+            full_name: m.fullName,
+            preferred_name: m.preferredName || undefined,
+            home_unit_id: m.homeUnitId
+          })
         })
       }
-    } catch (adjErr) {
-      console.warn('Non-blocking: could not cross-check attendance adjustments:', adjErr)
-    }
 
-    // 5. Fetch visitors for the sessions (graceful fallback if Migration 19 void columns not yet applied)
-    let rawVisitors: any[] | null = null
-    const { data: visitorsData, error: visitorsErr } = await supabase
-      .from('session_visitors')
-      .select('id, session_id, full_name, contact_phone, is_church_member, inviting_unit_id, selected_class, is_voided, voided_at, void_reason, correction_id, created_at')
-      .in('session_id', sessionIds)
+      const missingMemberIds = Array.from(
+        new Set(
+          allRawAttendance
+            .map((a: any) => a.member_id)
+            .filter((id: string | null) => Boolean(id && !memberMap.has(id)))
+        )
+      )
+      if (missingMemberIds.length > 0) {
+        for (let i = 0; i < missingMemberIds.length; i += 500) {
+          const chunk = missingMemberIds.slice(i, i + 500)
+          const { data: rawMembers, error: membersErr } = await supabase
+            .from('members')
+            .select('id, full_name, preferred_name, home_unit_id')
+            .in('id', chunk)
 
-    if (visitorsErr) {
-      const { data: fallbackVisitors, error: fallbackErr } = await supabase
+          if (membersErr) {
+            throw new Error(`Failed to fetch member details: ${membersErr.message}`)
+          }
+          ;(rawMembers || []).forEach((m: any) => memberMap.set(m.id, m))
+        }
+      }
+
+      // 4. Resolve stake units (reuse options.units if provided)
+      const unitMap = new Map<string, string>()
+      if (options?.units && options.units.length > 0) {
+        options.units.forEach((u) => unitMap.set(u.id, u.unitName))
+      } else {
+        const { data: rawUnits, error: unitsErr } = await supabase
+          .from('stake_units')
+          .select('id, unit_name')
+
+        if (unitsErr) {
+          throw new Error(`Failed to fetch stake units: ${unitsErr.message}`)
+        }
+        ;(rawUnits || []).forEach((u: any) => unitMap.set(u.id, u.unit_name))
+      }
+
+      // 4b. Fetch applied adjustments for these sessions to guarantee zero-drop parity
+      try {
+        const { data: appliedAdjustments } = await supabase
+          .from('attendance_adjustments')
+          .select(
+            'id, session_id, member_id, adjustment_type, class_name, status, affected_record_id, metadata'
+          )
+          .in('session_id', sessionIds)
+          .eq('status', 'applied')
+
+        if (appliedAdjustments && appliedAdjustments.length > 0) {
+          appliedAdjustments.forEach((adj: any) => {
+            if (adj.adjustment_type === 'add_attendance') {
+              const exists = allRawAttendance.some(
+                (r) =>
+                  !r.is_voided &&
+                  (r.adjustment_id === adj.id ||
+                    (r.session_id === adj.session_id && r.member_id === adj.member_id))
+              )
+              if (!exists) {
+                allRawAttendance.push({
+                  id: adj.affected_record_id || `adj-${adj.id}`,
+                  session_id: adj.session_id,
+                  member_id: adj.member_id,
+                  recorded_unit_id: adj.metadata?.home_unit_id,
+                  selected_class: adj.class_name,
+                  check_in_time: adj.metadata?.session_date || new Date().toISOString(),
+                  created_at: adj.metadata?.session_date || new Date().toISOString(),
+                  is_voided: false,
+                  adjustment_id: adj.id,
+                  is_manual_adjustment: true
+                })
+              }
+            } else if (adj.adjustment_type === 'remove_attendance') {
+              allRawAttendance.forEach((r) => {
+                if (
+                  r.session_id === adj.session_id &&
+                  r.member_id === adj.member_id &&
+                  !r.is_voided
+                ) {
+                  r.is_voided = true
+                  r.void_reason = 'Applied adjustment removal'
+                  r.adjustment_id = adj.id
+                }
+              })
+            }
+          })
+        }
+      } catch (adjErr) {
+        console.warn('Non-blocking: could not cross-check attendance adjustments:', adjErr)
+      }
+
+      // 5. Fetch visitors for the sessions (graceful fallback if Migration 19 void columns not yet applied)
+      let rawVisitors: any[] | null = null
+      const { data: visitorsData, error: visitorsErr } = await supabase
         .from('session_visitors')
-        .select('id, session_id, full_name, contact_phone, is_church_member, inviting_unit_id, selected_class, created_at')
+        .select(
+          'id, session_id, full_name, contact_phone, is_church_member, inviting_unit_id, selected_class, is_voided, voided_at, void_reason, correction_id, created_at'
+        )
         .in('session_id', sessionIds)
 
-      if (fallbackErr) {
-        throw new Error(`Failed to fetch session visitors: ${fallbackErr.message}`)
+      if (visitorsErr) {
+        const { data: fallbackVisitors, error: fallbackErr } = await supabase
+          .from('session_visitors')
+          .select(
+            'id, session_id, full_name, contact_phone, is_church_member, inviting_unit_id, selected_class, created_at'
+          )
+          .in('session_id', sessionIds)
+
+        if (fallbackErr) {
+          throw new Error(`Failed to fetch session visitors: ${fallbackErr.message}`)
+        }
+        rawVisitors = fallbackVisitors
+      } else {
+        rawVisitors = visitorsData
       }
-      rawVisitors = fallbackVisitors
-    } else {
-      rawVisitors = visitorsData
+
+      // Map unified attendance records
+      const attendanceRecords: AttendanceRecord[] = allRawAttendance.map((a: any) => {
+        const member = a.member_id ? memberMap.get(a.member_id) : null
+        const unitId = a.recorded_unit_id || member?.home_unit_id || ''
+        const unitName = unitMap.get(unitId) || (unitId ? 'Unit' : '')
+        const attendeeName = member?.full_name || 'Member'
+
+        return {
+          id: a.id,
+          sessionId: a.session_id,
+          memberId: a.member_id,
+          attendeeName,
+          unitId,
+          unitName,
+          selectedClass: a.selected_class,
+          additionalClasses: Array.isArray(a.additional_classes) ? a.additional_classes : null,
+          checkInTime: a.check_in_time,
+          isNonMember: false,
+          isVoided: Boolean(a.is_voided),
+          voidedAt: a.voided_at,
+          voidedBy: a.voided_by,
+          voidReason: a.void_reason,
+          adjustmentId: a.adjustment_id,
+          isManualAdjustment: Boolean(a.is_manual_adjustment)
+        }
+      })
+
+      const sessionVisitors: SessionVisitor[] = (rawVisitors || []).map((v: any) => ({
+        id: v.id,
+        sessionId: v.session_id,
+        fullName: v.full_name,
+        contactPhone: v.contact_phone,
+        isChurchMember: v.is_church_member,
+        invitingUnitId: v.inviting_unit_id,
+        invitingUnitName: v.inviting_unit_id
+          ? unitMap.get(v.inviting_unit_id) || 'Visitor'
+          : 'Visitor',
+        selectedClass: v.selected_class,
+        isVoided: Boolean(v.is_voided),
+        voidedAt: v.voided_at,
+        voidReason: v.void_reason,
+        correctionId: v.correction_id,
+        createdAt: v.created_at
+      }))
+
+      const builtResult = { sessions, attendanceRecords, sessionVisitors }
+      monthAttendanceCache.set(cacheKey, { timestamp: Date.now(), data: builtResult })
+      return builtResult
+    })()
+
+    monthAttendanceInflight.set(cacheKey, requestPromise)
+    try {
+      return await requestPromise
+    } finally {
+      monthAttendanceInflight.delete(cacheKey)
     }
-
-    // Map unified attendance records
-    const attendanceRecords: AttendanceRecord[] = allRawAttendance.map((a: any) => {
-      const member = a.member_id ? memberMap.get(a.member_id) : null
-      const unitId = a.recorded_unit_id || member?.home_unit_id || ''
-      const unitName = unitMap.get(unitId) || (unitId ? 'Unit' : '')
-      const attendeeName = member?.full_name || 'Member'
-
-      return {
-        id: a.id,
-        sessionId: a.session_id,
-        memberId: a.member_id,
-        attendeeName,
-        unitId,
-        unitName,
-        selectedClass: a.selected_class,
-        additionalClasses: Array.isArray(a.additional_classes) ? a.additional_classes : null,
-        checkInTime: a.check_in_time,
-        isNonMember: false,
-        isVoided: Boolean(a.is_voided),
-        voidedAt: a.voided_at,
-        voidedBy: a.voided_by,
-        voidReason: a.void_reason,
-        adjustmentId: a.adjustment_id,
-        isManualAdjustment: Boolean(a.is_manual_adjustment)
-      }
-    })
-
-    const sessionVisitors: SessionVisitor[] = (rawVisitors || []).map((v: any) => ({
-      id: v.id,
-      sessionId: v.session_id,
-      fullName: v.full_name,
-      contactPhone: v.contact_phone,
-      isChurchMember: v.is_church_member,
-      invitingUnitId: v.inviting_unit_id,
-      invitingUnitName: v.inviting_unit_id ? unitMap.get(v.inviting_unit_id) || 'Visitor' : 'Visitor',
-      selectedClass: v.selected_class,
-      isVoided: Boolean(v.is_voided),
-      voidedAt: v.voided_at,
-      voidReason: v.void_reason,
-      correctionId: v.correction_id,
-      createdAt: v.created_at
-    }))
-
-    return { sessions, attendanceRecords, sessionVisitors }
   },
 
   /**
@@ -1304,6 +1411,7 @@ export const gatheringPlaceReportService = {
       throw new Error('Failed to create report due to unexpected network or database error.')
     }
 
+    reportsListCache.clear()
     return report
   },
 
@@ -1360,6 +1468,7 @@ export const gatheringPlaceReportService = {
       throw new Error(`Failed to regenerate report: ${error.message}`)
     }
 
+    reportsListCache.clear()
     return {
       ...updatedSnapshot,
       id: existingReport.id,
@@ -1399,6 +1508,7 @@ export const gatheringPlaceReportService = {
       if (error) {
         throw new Error(`Failed to review report: ${error.message}`)
       } else if (data) {
+        reportsListCache.clear()
         return data as any
       }
     } catch (err: any) {
@@ -1408,6 +1518,7 @@ export const gatheringPlaceReportService = {
       throw new Error('Failed to execute review action due to unexpected database error.')
     }
 
+    reportsListCache.clear()
     const nextStatus = action === 'approve' ? 'approved' : action === 'disapprove' ? 'disapproved' : 'correction_requested'
     return {
       success: true,
@@ -1423,7 +1534,10 @@ export const gatheringPlaceReportService = {
    * - Unassigned YSA Leader without explicit stake-wide auth: fails closed (empty list)
    * - Unit Leadership (bishop, branch_president, ward_clerk, branch_clerk): lists ONLY 'approved' reports for their unit
    */
-  async listReports(caller: UserProfile): Promise<GatheringPlaceMonthlyReport[]> {
+  async listReports(
+    caller: UserProfile,
+    forceRefresh = false
+  ): Promise<GatheringPlaceMonthlyReport[]> {
     const scope = this.resolveReportGeneratorScope(caller)
     const { canManage } = resolveReportManagementAccess(caller)
     const assignedUnitIds = (caller.unitAssignments || []).map((ua) => ua.unitId)
@@ -1433,53 +1547,75 @@ export const gatheringPlaceReportService = {
       return []
     }
 
-    try {
-      let query = supabase
-        .from('gathering_place_monthly_reports')
-        .select('*')
-        .order('created_at', { ascending: false })
-
-      if (!scope.canGenerate) {
-        // Unit leaders can ONLY see approved reports (never archived, withdrawn, or unapproved)
-        query = query.eq('status', 'approved')
-      } else if (!canManage) {
-        // Non-manager generators (stake_clerk, ysa_leader) never see withdrawn reports
-        query = query.neq('status', 'withdrawn')
+    const cacheKey = `${caller.id}|${(caller.roles || []).join(',')}|${assignedUnitIds.join(',')}|${canManage ? '1' : '0'}`
+    if (!forceRefresh) {
+      const hit = reportsListCache.get(cacheKey)
+      if (hit && Date.now() - hit.timestamp < GP_CACHE_TTL_MS) {
+        return hit.data
       }
+      const pending = reportsListInflight.get(cacheKey)
+      if (pending) {
+        return pending
+      }
+    }
 
-      const { data, error } = await query
+    const requestPromise = (async () => {
+      try {
+        let query = supabase
+          .from('gathering_place_monthly_reports')
+          .select('*')
+          .order('created_at', { ascending: false })
 
-      if (error) {
-        console.warn('Error fetching reports from database:', error.message)
+        if (!scope.canGenerate) {
+          // Unit leaders can ONLY see approved reports (never archived, withdrawn, or unapproved)
+          query = query.eq('status', 'approved')
+        } else if (!canManage) {
+          // Non-manager generators (stake_clerk, ysa_leader) never see withdrawn reports
+          query = query.neq('status', 'withdrawn')
+        }
+
+        const { data, error } = await query
+
+        if (error) {
+          console.warn('Error fetching reports from database:', error.message)
+          return []
+        }
+
+        let reports: GatheringPlaceMonthlyReport[] = (data || []).map((r: any) => mapReportRow(r))
+
+        if (!canManage) {
+          reports = reports.filter((r) => r.status !== 'withdrawn')
+        }
+
+        if (!scope.isStakeWide) {
+          if (scope.canGenerate && scope.allowedUnitIds) {
+            reports = reports.filter(
+              (r) =>
+                r.generatedBy === caller.id ||
+                r.unitIds.some((uid) => scope.allowedUnitIds!.includes(uid))
+            )
+          } else {
+            // Unit leadership: strictly approved reports containing their assigned unit
+            reports = reports.filter(
+              (r) =>
+                r.status === 'approved' &&
+                r.unitIds.some((uid) => assignedUnitIds.includes(uid))
+            )
+          }
+        }
+
+        reportsListCache.set(cacheKey, { timestamp: Date.now(), data: reports })
+        return reports
+      } catch {
         return []
       }
+    })()
 
-      let reports: GatheringPlaceMonthlyReport[] = (data || []).map((r: any) => mapReportRow(r))
-
-      if (!canManage) {
-        reports = reports.filter((r) => r.status !== 'withdrawn')
-      }
-
-      if (!scope.isStakeWide) {
-        if (scope.canGenerate && scope.allowedUnitIds) {
-          reports = reports.filter(
-            (r) =>
-              r.generatedBy === caller.id ||
-              r.unitIds.some((uid) => scope.allowedUnitIds!.includes(uid))
-          )
-        } else {
-          // Unit leadership: strictly approved reports containing their assigned unit
-          reports = reports.filter(
-            (r) =>
-              r.status === 'approved' &&
-              r.unitIds.some((uid) => assignedUnitIds.includes(uid))
-          )
-        }
-      }
-
-      return reports
-    } catch {
-      return []
+    reportsListInflight.set(cacheKey, requestPromise)
+    try {
+      return await requestPromise
+    } finally {
+      reportsListInflight.delete(cacheKey)
     }
   },
 
@@ -1650,6 +1786,7 @@ export const gatheringPlaceReportService = {
       throw new Error(`Failed to save report revision: ${error.message}`)
     }
 
+    reportsListCache.clear()
     return data as EditGatheringPlaceReportResult
   },
 
@@ -1680,6 +1817,7 @@ export const gatheringPlaceReportService = {
       throw new Error(`Failed to archive report: ${error.message}`)
     }
 
+    reportsListCache.clear()
     return data as ReportLifecycleActionResult
   },
 
@@ -1710,6 +1848,7 @@ export const gatheringPlaceReportService = {
       throw new Error(`Failed to restore report: ${error.message}`)
     }
 
+    reportsListCache.clear()
     return data as ReportLifecycleActionResult
   },
 
@@ -1746,6 +1885,7 @@ export const gatheringPlaceReportService = {
       throw new Error(`Failed to withdraw report: ${error.message}`)
     }
 
+    reportsListCache.clear()
     return data as ReportLifecycleActionResult
   },
 
@@ -1790,30 +1930,52 @@ export const gatheringPlaceReportService = {
   /**
    * Signatures Management
    */
-  async listSignatures(): Promise<StakeLeaderSignature[]> {
-    try {
-      const { data, error } = await supabase
-        .from('stake_leader_signatures')
-        .select('*')
-        .eq('is_active', true)
-        .order('full_name', { ascending: true })
+  async listSignatures(forceRefresh = false): Promise<StakeLeaderSignature[]> {
+    if (
+      !forceRefresh &&
+      signaturesCache &&
+      Date.now() - signaturesCache.timestamp < GP_CACHE_TTL_MS
+    ) {
+      return signaturesCache.data
+    }
+    if (!forceRefresh && signaturesInflight) {
+      return signaturesInflight
+    }
 
-      if (error) {
+    const requestPromise = (async () => {
+      try {
+        const { data, error } = await supabase
+          .from('stake_leader_signatures')
+          .select('*')
+          .eq('is_active', true)
+          .order('full_name', { ascending: true })
+
+        if (error) {
+          return []
+        }
+
+        const mapped = (data || []).map((s: any) => ({
+          id: s.id,
+          userId: s.user_id,
+          fullName: s.full_name,
+          phoneNumber: s.phone_number,
+          signatureDataUrl: s.signature_data_url,
+          isActive: s.is_active,
+          createdAt: s.created_at,
+          updatedAt: s.updated_at
+        }))
+        signaturesCache = { timestamp: Date.now(), data: mapped }
+        return mapped
+      } catch {
         return []
       }
+    })()
 
-      return (data || []).map((s: any) => ({
-        id: s.id,
-        userId: s.user_id,
-        fullName: s.full_name,
-        phoneNumber: s.phone_number,
-        signatureDataUrl: s.signature_data_url,
-        isActive: s.is_active,
-        createdAt: s.created_at,
-        updatedAt: s.updated_at
-      }))
-    } catch {
-      return []
+    signaturesInflight = requestPromise
+    try {
+      return await requestPromise
+    } finally {
+      signaturesInflight = null
     }
   },
 
@@ -1848,6 +2010,8 @@ export const gatheringPlaceReportService = {
       .select()
       .single()
 
+    signaturesCache = null
+
     if (error) {
       // In-memory fallback
       return {
@@ -1880,6 +2044,7 @@ export const gatheringPlaceReportService = {
       throw new Error('Permission denied: You can only delete your own signature.')
     }
 
+    signaturesCache = null
     await supabase
       .from('stake_leader_signatures')
       .update({ is_active: false, updated_at: new Date().toISOString() })

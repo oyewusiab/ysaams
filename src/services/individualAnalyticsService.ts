@@ -203,15 +203,32 @@ export function classifyEngagementTier(rate: number | null, totalAttended: numbe
   return 'Low'
 }
 
+const SHORT_MONTH_NAMES = [
+  'Jan',
+  'Feb',
+  'Mar',
+  'Apr',
+  'May',
+  'Jun',
+  'Jul',
+  'Aug',
+  'Sep',
+  'Oct',
+  'Nov',
+  'Dec'
+]
+const monthLabelCache = new Map<string, string>()
+
 function formatMonthLabel(monthKey: string): string {
+  const cached = monthLabelCache.get(monthKey)
+  if (cached !== undefined) return cached
   const [yrStr, moStr] = monthKey.split('-')
   const yr = Number(yrStr)
   const mo = Number(moStr)
-  if (!yr || !mo) return monthKey
-  return new Date(Date.UTC(yr, mo - 1, 1, 12, 0, 0)).toLocaleString('en-US', {
-    month: 'short',
-    year: 'numeric'
-  })
+  if (!yr || !mo || mo < 1 || mo > 12) return monthKey
+  const formatted = `${SHORT_MONTH_NAMES[mo - 1]} ${yr}`
+  monthLabelCache.set(monthKey, formatted)
+  return formatted
 }
 
 function isSessionEligibleForUnit(session: ActivitySession, unitId: string): boolean {
@@ -495,6 +512,102 @@ export function computeIndividualParticipationAnalytics(
   >()
   const globalClassMap = new Map<string, number>()
 
+  // Pre-index applied corrections by memberId and normalized attendeeName in O(C)
+  const correctionsByMemberId = new Map<string, AttendanceCorrectionRecord[]>()
+  const correctionsByName = new Map<string, AttendanceCorrectionRecord[]>()
+  for (let i = 0; i < appliedCorrections.length; i++) {
+    const c = appliedCorrections[i]
+    if (c.status !== 'applied' && c.status !== 'applied_admin_override') continue
+    const mId1 = c.targetMemberId
+    const mId2 = c.oldValues?.memberId
+    if (mId1) {
+      const list = correctionsByMemberId.get(mId1) || []
+      list.push(c)
+      correctionsByMemberId.set(mId1, list)
+    }
+    if (mId2 && mId2 !== mId1) {
+      const list = correctionsByMemberId.get(mId2) || []
+      list.push(c)
+      correctionsByMemberId.set(mId2, list)
+    }
+    const name1 = (c.oldValues?.attendeeName || '').toLowerCase()
+    const name2 = (c.newValues?.attendeeName || '').toLowerCase()
+    if (name1) {
+      const list = correctionsByName.get(name1) || []
+      list.push(c)
+      correctionsByName.set(name1, list)
+    }
+    if (name2 && name2 !== name1) {
+      const list = correctionsByName.get(name2) || []
+      list.push(c)
+      correctionsByName.set(name2, list)
+    }
+  }
+
+  // Precompute per-unit session eligibility, activity counts, and monthly baseline once per unitId in O(U * S)
+  interface UnitEligibilityPrecalc {
+    eligibleSessions: ActivitySession[]
+    eligibleCount: number
+    prevEligibleCount: number
+    activityCountById: Map<string, number>
+    sortedMonths: Array<{ monthKey: string; label: string; eligible: number }>
+    zeroAttendanceMonthlyTrend: Array<{
+      monthKey: string
+      label: string
+      attended: number
+      eligible: number
+      rate: number | null
+    }>
+  }
+
+  const unitEligibilityCache = new Map<string, UnitEligibilityPrecalc>()
+  const getUnitEligibility = (unitId: string): UnitEligibilityPrecalc => {
+    const key = unitId || '__unassigned__'
+    const existing = unitEligibilityCache.get(key)
+    if (existing) return existing
+
+    const eligibleSessions = currentSessions.filter((s) => isSessionEligibleForUnit(s, unitId))
+    const prevEligibleCount = previousSessions.filter((s) =>
+      isSessionEligibleForUnit(s, unitId)
+    ).length
+    const activityCountById = new Map<string, number>()
+    const monthMap = new Map<string, number>()
+
+    for (let i = 0; i < eligibleSessions.length; i++) {
+      const s = eligibleSessions[i]
+      activityCountById.set(s.activityId, (activityCountById.get(s.activityId) || 0) + 1)
+      const mKey = s.sessionDate.slice(0, 7)
+      monthMap.set(mKey, (monthMap.get(mKey) || 0) + 1)
+    }
+
+    const sortedMonths = Array.from(monthMap.entries())
+      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+      .map(([monthKey, eligible]) => ({
+        monthKey,
+        label: formatMonthLabel(monthKey),
+        eligible
+      }))
+
+    const zeroAttendanceMonthlyTrend = sortedMonths.map((m) => ({
+      monthKey: m.monthKey,
+      label: m.label,
+      attended: 0,
+      eligible: m.eligible,
+      rate: reportService.calculateAttendancePercentage(0, m.eligible)
+    }))
+
+    const built: UnitEligibilityPrecalc = {
+      eligibleSessions,
+      eligibleCount: eligibleSessions.length,
+      prevEligibleCount,
+      activityCountById,
+      sortedMonths,
+      zeroAttendanceMonthlyTrend
+    }
+    unitEligibilityCache.set(key, built)
+    return built
+  }
+
   for (const bucket of buckets.values()) {
     if (searchLower) {
       const matchName = bucket.fullName.toLowerCase().includes(searchLower)
@@ -502,14 +615,9 @@ export function computeIndividualParticipationAnalytics(
       if (!matchName && !matchUnit) continue
     }
 
-    const sortedRecords = [...bucket.records].sort((a, b) =>
-      a.sessionDate.localeCompare(b.sessionDate)
-    )
-
-    const eligibleForParticipant = currentSessions.filter((s) =>
-      isSessionEligibleForUnit(s, bucket.unitId)
-    )
-    const eligibleCount = eligibleForParticipant.length
+    const unitEligibility = getUnitEligibility(bucket.unitId)
+    const eligibleForParticipant = unitEligibility.eligibleSessions
+    const eligibleCount = unitEligibility.eligibleCount
     const totalAttended = bucket.attendedSessionIds.size
     const attendanceRate = reportService.calculateAttendancePercentage(
       totalAttended,
@@ -522,10 +630,15 @@ export function computeIndividualParticipationAnalytics(
       continue
     }
 
+    const sortedRecords =
+      bucket.records.length > 1
+        ? [...bucket.records].sort((a, b) =>
+            a.sessionDate < b.sessionDate ? -1 : a.sessionDate > b.sessionDate ? 1 : 0
+          )
+        : bucket.records
+
     // Previous period comparison
-    const prevEligible = previousSessions.filter((s) =>
-      isSessionEligibleForUnit(s, bucket.unitId)
-    ).length
+    const prevEligible = unitEligibility.prevEligibleCount
     const prevAttended = bucket.previousSessionIds.size
     const prevRate = reportService.calculateAttendancePercentage(prevAttended, prevEligible)
     const rateDelta =
@@ -533,22 +646,44 @@ export function computeIndividualParticipationAnalytics(
         ? Math.round((attendanceRate - prevRate) * 10) / 10
         : null
 
-    // Streaks (consecutive eligible sessions attended)
-    let runningStreak = 0
+    // Streaks (consecutive eligible sessions attended) & Monthly trend
+    let currentStreak = 0
     let longestStreak = 0
-    eligibleForParticipant.forEach((sess) => {
-      if (bucket.attendedSessionIds.has(sess.id)) {
-        runningStreak += 1
-        if (runningStreak > longestStreak) longestStreak = runningStreak
-      } else {
-        runningStreak = 0
+    let monthlyTrend: IndividualParticipationProfile['monthlyTrend']
+
+    if (totalAttended === 0) {
+      monthlyTrend = unitEligibility.zeroAttendanceMonthlyTrend
+    } else {
+      let runningStreak = 0
+      const attendedByMonth = new Map<string, number>()
+      for (let i = 0; i < eligibleForParticipant.length; i++) {
+        const sess = eligibleForParticipant[i]
+        if (bucket.attendedSessionIds.has(sess.id)) {
+          runningStreak += 1
+          if (runningStreak > longestStreak) longestStreak = runningStreak
+          const mKey = sess.sessionDate.slice(0, 7)
+          attendedByMonth.set(mKey, (attendedByMonth.get(mKey) || 0) + 1)
+        } else {
+          runningStreak = 0
+        }
       }
-    })
-    const currentStreak = runningStreak
+      currentStreak = runningStreak
+      monthlyTrend = unitEligibility.sortedMonths.map((m) => {
+        const attended = attendedByMonth.get(m.monthKey) || 0
+        return {
+          monthKey: m.monthKey,
+          label: m.label,
+          attended,
+          eligible: m.eligible,
+          rate: reportService.calculateAttendancePercentage(attended, m.eligible)
+        }
+      })
+    }
 
     // Activity breakdown
     const actBuckets = new Map<string, { activityId: string; activityTitle: string; attended: number }>()
-    sortedRecords.forEach((rec) => {
+    for (let i = 0; i < sortedRecords.length; i++) {
+      const rec = sortedRecords[i]
       const cur = actBuckets.get(rec.activityId) || {
         activityId: rec.activityId,
         activityTitle: rec.activityTitle,
@@ -556,13 +691,11 @@ export function computeIndividualParticipationAnalytics(
       }
       cur.attended += 1
       actBuckets.set(rec.activityId, cur)
-    })
+    }
 
     const activityBreakdown = Array.from(actBuckets.values())
       .map((a) => {
-        const eligibleForActivity = eligibleForParticipant.filter(
-          (s) => s.activityId === a.activityId
-        ).length
+        const eligibleForActivity = unitEligibility.activityCountById.get(a.activityId) || 0
         return {
           activityId: a.activityId,
           activityTitle: a.activityTitle,
@@ -574,7 +707,8 @@ export function computeIndividualParticipationAnalytics(
 
     // Class breakdown (includes preserved multi-class associations without double-counting sessions)
     const clsBuckets = new Map<string, number>()
-    sortedRecords.forEach((rec) => {
+    for (let i = 0; i < sortedRecords.length; i++) {
+      const rec = sortedRecords[i]
       const classesForRecord = Array.from(
         new Set(
           [
@@ -585,32 +719,14 @@ export function computeIndividualParticipationAnalytics(
             .map((c) => c.trim())
         )
       )
-      classesForRecord.forEach((cleanCls) => {
+      for (let j = 0; j < classesForRecord.length; j++) {
+        const cleanCls = classesForRecord[j]
         clsBuckets.set(cleanCls, (clsBuckets.get(cleanCls) || 0) + 1)
-      })
-    })
+      }
+    }
     const classBreakdown = Array.from(clsBuckets.entries())
       .map(([className, count]) => ({ className, count }))
       .sort((a, b) => b.count - a.count)
-
-    // Monthly trend for this participant
-    const participantMonths = new Map<string, { attended: number; eligible: number }>()
-    eligibleForParticipant.forEach((s) => {
-      const mKey = s.sessionDate.slice(0, 7)
-      const entry = participantMonths.get(mKey) || { attended: 0, eligible: 0 }
-      entry.eligible += 1
-      if (bucket.attendedSessionIds.has(s.id)) entry.attended += 1
-      participantMonths.set(mKey, entry)
-    })
-    const monthlyTrend = Array.from(participantMonths.entries())
-      .sort(([a], [b]) => a.localeCompare(b))
-      .map(([monthKey, stats]) => ({
-        monthKey,
-        label: formatMonthLabel(monthKey),
-        attended: stats.attended,
-        eligible: stats.eligible,
-        rate: reportService.calculateAttendancePercentage(stats.attended, stats.eligible)
-      }))
 
     const firstAttendanceDate = sortedRecords[0]?.sessionDate || null
     const mostRecentAttendanceDate =
@@ -620,18 +736,10 @@ export function computeIndividualParticipationAnalytics(
     const distinctClassesCount = clsBuckets.size
     const activityDiversityScore = distinctActivitiesCount + distinctClassesCount
 
-    // Applied corrections matching participant
-    const matchedCorrections = appliedCorrections.filter((c) => {
-      if (c.status !== 'applied' && c.status !== 'applied_admin_override') return false
-      if (bucket.memberId) {
-        return c.targetMemberId === bucket.memberId || c.oldValues?.memberId === bucket.memberId
-      }
-      const lowerName = bucket.fullName.toLowerCase()
-      return (
-        (c.oldValues?.attendeeName || '').toLowerCase() === lowerName ||
-        (c.newValues?.attendeeName || '').toLowerCase() === lowerName
-      )
-    })
+    // Applied corrections matching participant (O(1) pre-indexed lookup)
+    const matchedCorrections = bucket.memberId
+      ? correctionsByMemberId.get(bucket.memberId) || []
+      : correctionsByName.get(bucket.fullName.toLowerCase()) || []
 
     // Accumulate global chart stats
     sortedRecords.forEach((rec) => {
@@ -981,15 +1089,44 @@ export function buildAnalyticsExportConfig(
   }
 }
 
+const ANALYTICS_RAW_CACHE_TTL_MS = 45_000
+
+interface CachedAnalyticsRawPayload {
+  timestamp: number
+  sessions: ActivitySession[]
+  attendanceRecords: AttendanceRecord[]
+  sessionVisitors: SessionVisitor[]
+  members: MemberRecord[]
+  appliedCorrections: AttendanceCorrectionRecord[]
+}
+
+const analyticsRawCache = new Map<string, CachedAnalyticsRawPayload>()
+const analyticsRawInflight = new Map<string, Promise<CachedAnalyticsRawPayload>>()
+
+export function invalidateIndividualAnalyticsCache(): void {
+  analyticsRawCache.clear()
+  analyticsRawInflight.clear()
+}
+
 export const individualAnalyticsService = {
+  invalidateIndividualAnalyticsCache,
+
   async fetchScopedAnalyticsData(params: {
     criteria: AnalyticsFilterCriteria
     scope: ResolvedAnalyticsScope
     fallbackSessions: ActivitySession[]
     fallbackMembers: MemberRecord[]
     units: StakeUnit[]
+    forceRefresh?: boolean
   }): Promise<IndividualAnalyticsDatasetResult> {
-    const { criteria, scope, fallbackSessions, fallbackMembers, units } = params
+    const {
+      criteria,
+      scope,
+      fallbackSessions,
+      fallbackMembers,
+      units,
+      forceRefresh = false
+    } = params
     if (!scope.authorized) {
       throw new Error(scope.denialReason || 'Unauthorized Individual Participation Analytics request.')
     }
@@ -997,120 +1134,166 @@ export const individualAnalyticsService = {
     const prevRange = getComparablePreviousPeriod(criteria.startDate, criteria.endDate)
     const queryStart = prevRange.startDate < criteria.startDate ? prevRange.startDate : criteria.startDate
 
-    try {
-      const { data, error } = await supabase.rpc('rpc_get_individual_participation_analytics', {
-        p_start_date: queryStart,
-        p_end_date: criteria.endDate,
-        p_unit_ids: criteria.unitIds.length > 0 ? criteria.unitIds : null,
-        p_activity_ids:
-          criteria.activityIds.length > 0 && !criteria.activityIds.includes('all')
-            ? criteria.activityIds
-            : null,
-        p_class_names:
-          criteria.classNames.length > 0 && !criteria.classNames.includes('all')
-            ? criteria.classNames
-            : null,
-        p_member_classification: criteria.memberClassification,
-        p_search_query: criteria.searchQuery.trim() || null
-      })
+    const allowedKey =
+      scope.allowedUnitIds === null ? 'all' : scope.allowedUnitIds.slice().sort().join(',')
+    const unitKey = criteria.unitIds.slice().sort().join(',')
+    const actKey = criteria.activityIds.slice().sort().join(',')
+    const clsKey = criteria.classNames.slice().sort().join(',')
+    const cacheKey = `${queryStart}|${criteria.endDate}|${allowedKey}|${unitKey}|${actKey}|${clsKey}|${criteria.memberClassification}|${criteria.searchQuery.trim()}`
 
-      if (!error && data) {
-        const rpcPayload = data as {
-          sessions?: ActivitySession[]
-          attendanceRecords?: AttendanceRecord[]
-          sessionVisitors?: SessionVisitor[]
-          members?: MemberRecord[]
-          appliedCorrections?: AttendanceCorrectionRecord[]
-        }
-
-        return computeIndividualParticipationAnalytics({
-          sessions: rpcPayload.sessions || [],
-          attendanceRecords: rpcPayload.attendanceRecords || [],
-          sessionVisitors: rpcPayload.sessionVisitors || [],
-          members: rpcPayload.members || [],
-          units,
-          appliedCorrections: rpcPayload.appliedCorrections || [],
-          criteria,
-          allowedUnitIds: scope.allowedUnitIds
-        })
+    let rawPayload: CachedAnalyticsRawPayload | undefined
+    if (!forceRefresh) {
+      const hit = analyticsRawCache.get(cacheKey)
+      if (hit && Date.now() - hit.timestamp < ANALYTICS_RAW_CACHE_TTL_MS) {
+        rawPayload = hit
       }
-    } catch {
-      // Safe fallback to local scoped queries when Migration 20 RPC is not yet applied
     }
 
-    // Fallback path respecting strict role & unit scoping
-    const unitScopeFilter = scope.allowedUnitIds
-    let attQuery = supabase
-      .from('attendance_records')
-      .select('id, session_id, member_id, recorded_unit_id, selected_class, additional_classes, check_in_time, is_voided')
-    if (unitScopeFilter && unitScopeFilter.length > 0) {
-      attQuery = attQuery.in('recorded_unit_id', unitScopeFilter)
-    }
-    let { data: rawAtt, error: rawAttError } = await attQuery
-    if (rawAttError && rawAttError.message.toLowerCase().includes('additional_classes')) {
-      let fallbackAttQuery = supabase
-        .from('attendance_records')
-        .select('id, session_id, member_id, recorded_unit_id, selected_class, check_in_time, is_voided')
-      if (unitScopeFilter && unitScopeFilter.length > 0) {
-        fallbackAttQuery = fallbackAttQuery.in('recorded_unit_id', unitScopeFilter)
+    if (!rawPayload) {
+      let pending = !forceRefresh ? analyticsRawInflight.get(cacheKey) : undefined
+      if (!pending) {
+        pending = (async (): Promise<CachedAnalyticsRawPayload> => {
+          try {
+            const { data, error } = await supabase.rpc('rpc_get_individual_participation_analytics', {
+              p_start_date: queryStart,
+              p_end_date: criteria.endDate,
+              p_unit_ids: criteria.unitIds.length > 0 ? criteria.unitIds : null,
+              p_activity_ids:
+                criteria.activityIds.length > 0 && !criteria.activityIds.includes('all')
+                  ? criteria.activityIds
+                  : null,
+              p_class_names:
+                criteria.classNames.length > 0 && !criteria.classNames.includes('all')
+                  ? criteria.classNames
+                  : null,
+              p_member_classification: criteria.memberClassification,
+              p_search_query: criteria.searchQuery.trim() || null
+            })
+
+            if (!error && data) {
+              const rpcPayload = data as {
+                sessions?: ActivitySession[]
+                attendanceRecords?: AttendanceRecord[]
+                sessionVisitors?: SessionVisitor[]
+                members?: MemberRecord[]
+                appliedCorrections?: AttendanceCorrectionRecord[]
+              }
+
+              const built: CachedAnalyticsRawPayload = {
+                timestamp: Date.now(),
+                sessions: rpcPayload.sessions || [],
+                attendanceRecords: rpcPayload.attendanceRecords || [],
+                sessionVisitors: rpcPayload.sessionVisitors || [],
+                members: rpcPayload.members || [],
+                appliedCorrections: rpcPayload.appliedCorrections || []
+              }
+              analyticsRawCache.set(cacheKey, built)
+              return built
+            }
+          } catch {
+            // Safe fallback to local scoped queries when Migration 20 RPC is not yet applied
+          }
+
+          // Fallback path respecting strict role & unit scoping
+          const unitScopeFilter = scope.allowedUnitIds
+          let attQuery = supabase
+            .from('attendance_records')
+            .select(
+              'id, session_id, member_id, recorded_unit_id, selected_class, additional_classes, check_in_time, is_voided'
+            )
+          if (unitScopeFilter && unitScopeFilter.length > 0) {
+            attQuery = attQuery.in('recorded_unit_id', unitScopeFilter)
+          }
+          let { data: rawAtt, error: rawAttError } = await attQuery
+          if (rawAttError && rawAttError.message.toLowerCase().includes('additional_classes')) {
+            let fallbackAttQuery = supabase
+              .from('attendance_records')
+              .select('id, session_id, member_id, recorded_unit_id, selected_class, check_in_time, is_voided')
+            if (unitScopeFilter && unitScopeFilter.length > 0) {
+              fallbackAttQuery = fallbackAttQuery.in('recorded_unit_id', unitScopeFilter)
+            }
+            const retryAtt = await fallbackAttQuery
+            rawAtt = retryAtt.data as any
+          }
+
+          let visQuery = supabase
+            .from('session_visitors')
+            .select(
+              'id, session_id, full_name, contact_phone, is_church_member, inviting_unit_id, selected_class, is_voided, created_at'
+            )
+          if (unitScopeFilter && unitScopeFilter.length > 0) {
+            visQuery = visQuery.in('inviting_unit_id', unitScopeFilter)
+          }
+          const { data: rawVis } = await visQuery
+
+          const activeUnmergedMembers = fallbackMembers.filter((m) => !m.isMerged)
+          const unitMap = new Map(units.map((u) => [u.id, u.unitName]))
+          const memberMap = new Map(activeUnmergedMembers.map((m) => [m.id, m]))
+
+          const mappedAtt: AttendanceRecord[] = (rawAtt || [])
+            .filter((r: any) => !r.is_voided)
+            .map((r: any) => ({
+              id: r.id,
+              sessionId: r.session_id,
+              memberId: r.member_id,
+              attendeeName: memberMap.get(r.member_id)?.fullName || 'Member',
+              isNonMember: false,
+              unitId: r.recorded_unit_id,
+              unitName: unitMap.get(r.recorded_unit_id) || 'Unit',
+              selectedClass: r.selected_class,
+              additionalClasses: Array.isArray(r.additional_classes) ? r.additional_classes : null,
+              checkInTime: r.check_in_time,
+              isVoided: Boolean(r.is_voided)
+            }))
+
+          const mappedVis: SessionVisitor[] = (rawVis || [])
+            .filter((v: any) => !v.is_voided)
+            .map((v: any) => ({
+              id: v.id,
+              sessionId: v.session_id,
+              fullName: v.full_name,
+              contactPhone: v.contact_phone,
+              isChurchMember: v.is_church_member,
+              invitingUnitId: v.inviting_unit_id,
+              invitingUnitName: v.inviting_unit_id
+                ? unitMap.get(v.inviting_unit_id) || 'Visitor'
+                : 'Visitor',
+              selectedClass: v.selected_class,
+              isVoided: Boolean(v.is_voided),
+              createdAt: v.created_at
+            }))
+
+          const builtFallback: CachedAnalyticsRawPayload = {
+            timestamp: Date.now(),
+            sessions: fallbackSessions,
+            attendanceRecords: mappedAtt,
+            sessionVisitors: mappedVis,
+            members:
+              unitScopeFilter !== null
+                ? activeUnmergedMembers.filter((m) => unitScopeFilter.includes(m.homeUnitId))
+                : activeUnmergedMembers,
+            appliedCorrections: []
+          }
+          analyticsRawCache.set(cacheKey, builtFallback)
+          return builtFallback
+        })()
+        analyticsRawInflight.set(cacheKey, pending)
       }
-      const retryAtt = await fallbackAttQuery
-      rawAtt = retryAtt.data as any
+
+      try {
+        rawPayload = await pending
+      } finally {
+        analyticsRawInflight.delete(cacheKey)
+      }
     }
-
-    let visQuery = supabase
-      .from('session_visitors')
-      .select('id, session_id, full_name, contact_phone, is_church_member, inviting_unit_id, selected_class, is_voided, created_at')
-    if (unitScopeFilter && unitScopeFilter.length > 0) {
-      visQuery = visQuery.in('inviting_unit_id', unitScopeFilter)
-    }
-    const { data: rawVis } = await visQuery
-
-    const activeUnmergedMembers = fallbackMembers.filter((m) => !m.isMerged)
-    const unitMap = new Map(units.map((u) => [u.id, u.unitName]))
-    const memberMap = new Map(activeUnmergedMembers.map((m) => [m.id, m]))
-
-    const mappedAtt: AttendanceRecord[] = (rawAtt || [])
-      .filter((r: any) => !r.is_voided)
-      .map((r: any) => ({
-        id: r.id,
-        sessionId: r.session_id,
-        memberId: r.member_id,
-        attendeeName: memberMap.get(r.member_id)?.fullName || 'Member',
-        isNonMember: false,
-        unitId: r.recorded_unit_id,
-        unitName: unitMap.get(r.recorded_unit_id) || 'Unit',
-        selectedClass: r.selected_class,
-        additionalClasses: Array.isArray(r.additional_classes) ? r.additional_classes : null,
-        checkInTime: r.check_in_time,
-        isVoided: Boolean(r.is_voided)
-      }))
-
-    const mappedVis: SessionVisitor[] = (rawVis || [])
-      .filter((v: any) => !v.is_voided)
-      .map((v: any) => ({
-        id: v.id,
-        sessionId: v.session_id,
-        fullName: v.full_name,
-        contactPhone: v.contact_phone,
-        isChurchMember: v.is_church_member,
-        invitingUnitId: v.inviting_unit_id,
-        invitingUnitName: v.inviting_unit_id ? unitMap.get(v.inviting_unit_id) || 'Visitor' : 'Visitor',
-        selectedClass: v.selected_class,
-        isVoided: Boolean(v.is_voided),
-        createdAt: v.created_at
-      }))
 
     return computeIndividualParticipationAnalytics({
-      sessions: fallbackSessions,
-      attendanceRecords: mappedAtt,
-      sessionVisitors: mappedVis,
-      members:
-        unitScopeFilter !== null
-          ? activeUnmergedMembers.filter((m) => unitScopeFilter.includes(m.homeUnitId))
-          : activeUnmergedMembers,
+      sessions: rawPayload.sessions,
+      attendanceRecords: rawPayload.attendanceRecords,
+      sessionVisitors: rawPayload.sessionVisitors,
+      members: rawPayload.members,
       units,
-      appliedCorrections: [],
+      appliedCorrections: rawPayload.appliedCorrections,
       criteria,
       allowedUnitIds: scope.allowedUnitIds
     })

@@ -68,36 +68,65 @@ export function phoneticNormalizeToken(token: string): string {
     .replace(/z/g, 's')
 }
 
+let reusableLevRow = new Int32Array(256)
+
 export function computeLevenshteinDistance(a: string, b: string): number {
   const lenA = a.length
   const lenB = b.length
   if (lenA === 0) return lenB
   if (lenB === 0) return lenA
+  if (a === b) return 0
 
-  const prev: number[] = Array.from({ length: lenB + 1 }, (_, i) => i)
-  const curr: number[] = Array.from({ length: lenB + 1 }, () => 0)
+  if (lenB + 1 > reusableLevRow.length) {
+    reusableLevRow = new Int32Array(Math.max(lenB + 1, reusableLevRow.length * 2))
+  }
+
+  const row = reusableLevRow
+  for (let j = 0; j <= lenB; j++) {
+    row[j] = j
+  }
 
   for (let i = 1; i <= lenA; i++) {
-    curr[0] = i
+    let prevDiag = row[0]
+    row[0] = i
+    const charA = a.charCodeAt(i - 1)
     for (let j = 1; j <= lenB; j++) {
-      const cost = a[i - 1] === b[j - 1] ? 0 : 1
-      curr[j] = Math.min(curr[j - 1] + 1, prev[j] + 1, prev[j - 1] + cost)
-    }
-    for (let j = 0; j <= lenB; j++) {
-      prev[j] = curr[j]
+      const temp = row[j]
+      const cost = charA === b.charCodeAt(j - 1) ? 0 : 1
+      let val = row[j - 1] + 1
+      const del = temp + 1
+      if (del < val) val = del
+      const sub = prevDiag + cost
+      if (sub < val) val = sub
+      row[j] = val
+      prevDiag = temp
     }
   }
-  return prev[lenB]
+  return row[lenB]
+}
+
+function computeNormalizedLevenshteinSimilarity(
+  normA: string,
+  normB: string,
+  minThreshold = 0
+): number {
+  if (!normA && !normB) return 1
+  if (!normA || !normB) return 0
+  if (normA === normB) return 1
+  const lenA = normA.length
+  const lenB = normB.length
+  const maxLen = lenA >= lenB ? lenA : lenB
+  const minLen = lenA <= lenB ? lenA : lenB
+  if (minThreshold > 0 && minLen / maxLen < minThreshold) {
+    return 0
+  }
+  return Math.max(0, 1 - computeLevenshteinDistance(normA, normB) / maxLen)
 }
 
 export function computeLevenshteinSimilarity(a: string, b: string): number {
   const normA = normalizeParticipantName(a)
   const normB = normalizeParticipantName(b)
-  if (!normA && !normB) return 1
-  if (!normA || !normB) return 0
-  if (normA === normB) return 1
-  const maxLen = Math.max(normA.length, normB.length)
-  return Math.max(0, 1 - computeLevenshteinDistance(normA, normB) / maxLen)
+  return computeNormalizedLevenshteinSimilarity(normA, normB, 0)
 }
 
 export function computeTokenSimilarity(nameA: string, nameB: string): {
@@ -146,7 +175,11 @@ export function computeTokenSimilarity(nameA: string, nameB: string): {
 
     let bestTokSim = 0
     for (const candidate of longer) {
-      const sim = computeLevenshteinSimilarity(tok, candidate)
+      const sim = computeNormalizedLevenshteinSimilarity(
+        tok,
+        candidate,
+        Math.max(0.72, bestTokSim)
+      )
       if (sim > bestTokSim) bestTokSim = sim
     }
     if (bestTokSim >= 0.72) {
@@ -253,6 +286,12 @@ export interface BuildParticipantSummariesParams {
 export function buildParticipantIdentitySummaries(
   params: BuildParticipantSummariesParams
 ): ParticipantIdentitySummary[] {
+  const memoKey = computeSummariesMemoKey(params)
+  const cached = summariesMemoCache.get(memoKey)
+  if (cached) {
+    return cached
+  }
+
   const {
     members,
     attendanceRecords,
@@ -500,23 +539,277 @@ export function buildParticipantIdentitySummaries(
     })
 
   // Finalize arrays
-  return Array.from(accMap.values())
+  const result = Array.from(accMap.values())
     .map((acc) => {
       acc.summary.distinctSessionsAttended = acc.distinctSessionIds.size
       acc.summary.activitiesAttended = Array.from(acc.activitiesSet).sort()
       acc.summary.classesAttended = Array.from(acc.classesSet).sort()
       acc.summary.attendanceByMonth = Array.from(acc.monthCounts.entries())
-        .sort(([a], [b]) => a.localeCompare(b))
+        .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
         .map(([monthKey, count]) => ({
           monthKey,
           label: monthKey,
           count
         }))
-      acc.summary.recentSessions.sort((a, b) => b.sessionDate.localeCompare(a.sessionDate))
+      acc.summary.recentSessions.sort((a, b) =>
+        b.sessionDate < a.sessionDate ? -1 : b.sessionDate > a.sessionDate ? 1 : 0
+      )
       return acc.summary
     })
     .filter((s) => !(s.kind === 'visitor' && s.totalAttendanceRecords === 0 && s.voidedAttendanceRecords > 0))
     .sort((a, b) => a.fullName.localeCompare(b.fullName))
+
+  if (summariesMemoCache.size >= 8) {
+    const oldestKey = summariesMemoCache.keys().next().value
+    if (oldestKey !== undefined) summariesMemoCache.delete(oldestKey)
+  }
+  summariesMemoCache.set(memoKey, result)
+  return result
+}
+
+const summariesMemoCache = new Map<string, ParticipantIdentitySummary[]>()
+const detectMemoCache = new Map<string, DuplicateSuggestion[]>()
+
+function computeSummariesMemoKey(params: BuildParticipantSummariesParams): string {
+  const {
+    members,
+    attendanceRecords,
+    sessionVisitors,
+    sessions,
+    units,
+    reports = [],
+    canViewVerifiedContact = false
+  } = params
+  const mSig =
+    members.length > 0
+      ? `${members.length}:${members[0].id}:${members[members.length - 1].id}:${members[0].fullName}:${Boolean(members[0].isMerged)}`
+      : '0'
+  const aSig =
+    attendanceRecords.length > 0
+      ? `${attendanceRecords.length}:${attendanceRecords[0].id}:${attendanceRecords[attendanceRecords.length - 1].id}:${Boolean(attendanceRecords[0].isVoided)}`
+      : '0'
+  const vSig =
+    sessionVisitors.length > 0
+      ? `${sessionVisitors.length}:${sessionVisitors[0].id}:${sessionVisitors[sessionVisitors.length - 1].id}:${Boolean(sessionVisitors[0].isVoided)}`
+      : '0'
+  const sSig =
+    sessions.length > 0 ? `${sessions.length}:${sessions[0].id}:${sessions[sessions.length - 1].id}` : '0'
+  const uSig = units.length > 0 ? `${units.length}:${units[0].id}` : '0'
+  const rSig = reports.length > 0 ? `${reports.length}:${reports[0].id}:${reports[0].status}` : '0'
+  return `${mSig}|${aSig}|${vSig}|${sSig}|${uSig}|${rSig}|${canViewVerifiedContact ? '1' : '0'}`
+}
+
+function buildCharFrequencyVector(norm: string): Uint8Array {
+  const vec = new Uint8Array(36)
+  for (let i = 0; i < norm.length; i++) {
+    const code = norm.charCodeAt(i)
+    if (code >= 97 && code <= 122) {
+      vec[code - 97]++
+    } else if (code >= 48 && code <= 57) {
+      vec[26 + (code - 48)]++
+    } else if (code === 32) {
+      // space
+    }
+  }
+  return vec
+}
+
+function countSpaces(norm: string): number {
+  let c = 0
+  for (let i = 0; i < norm.length; i++) {
+    if (norm.charCodeAt(i) === 32) c++
+  }
+  return c
+}
+
+function passesCharMultisetUpperBound(
+  vecA: Uint8Array,
+  spacesA: number,
+  lenA: number,
+  vecB: Uint8Array,
+  spacesB: number,
+  lenB: number,
+  minThreshold: number
+): boolean {
+  const maxLen = lenA >= lenB ? lenA : lenB
+  if (maxLen === 0) return true
+  const minLen = lenA <= lenB ? lenA : lenB
+  if (minLen / maxLen < minThreshold) return false
+
+  let common = spacesA <= spacesB ? spacesA : spacesB
+  for (let k = 0; k < 36; k++) {
+    const a = vecA[k]
+    const b = vecB[k]
+    common += a <= b ? a : b
+  }
+  return common / maxLen >= minThreshold
+}
+
+function buildSingleParticipantFpKey(ref: ParticipantIdentitySummary | ParticipantRef): string {
+  if (ref.kind === 'member') {
+    return `m:${String(ref.memberId || '').toLowerCase()}`
+  }
+  const refAsRef = ref as ParticipantRef
+  const unitVal =
+    'homeUnitId' in ref
+      ? ref.homeUnitId
+      : refAsRef.unitId ?? refAsRef.invitingUnitId ?? null
+  return `v:${(ref.fullName || '').trim().toLowerCase()}:${
+    unitVal ? String(unitVal).toLowerCase() : 'none'
+  }`
+}
+
+interface ParticipantDetectionDescriptor {
+  participant: ParticipantIdentitySummary
+  fpKey: string
+  normName: string
+  nameLen: number
+  nameSpaces: number
+  nameCharVec: Uint8Array
+  tokens: string[]
+  tokenSet: Set<string>
+  phoneticTokens: string[]
+  phoneticSet: Set<string>
+  normPrefName: string
+  prefLen: number
+  prefSpaces: number
+  prefCharVec: Uint8Array | null
+  normPhone: string
+  normEmail: string
+  classesLowerSet: Set<string> | null
+  actsLowerSet: Set<string> | null
+  activeSessionIdSet: Set<string> | null
+  activeSessionIds: string[] | null
+}
+
+function createDetectionDescriptor(p: ParticipantIdentitySummary): ParticipantDetectionDescriptor {
+  const normName = normalizeParticipantName(p.fullName)
+  const rawTokens = normName ? normName.split(' ').filter((t) => t.length > 0) : []
+  const tokenSet = new Set(rawTokens)
+  const tokens = Array.from(tokenSet)
+  const phoneticTokens = tokens.map(phoneticNormalizeToken)
+  const phoneticSet = new Set(phoneticTokens)
+
+  const normPrefName = p.preferredName ? normalizeParticipantName(p.preferredName) : ''
+
+  return {
+    participant: p,
+    fpKey: buildSingleParticipantFpKey(p),
+    normName,
+    nameLen: normName.length,
+    nameSpaces: countSpaces(normName),
+    nameCharVec: buildCharFrequencyVector(normName),
+    tokens,
+    tokenSet,
+    phoneticTokens,
+    phoneticSet,
+    normPrefName,
+    prefLen: normPrefName.length,
+    prefSpaces: normPrefName ? countSpaces(normPrefName) : 0,
+    prefCharVec: normPrefName ? buildCharFrequencyVector(normPrefName) : null,
+    normPhone: normalizeContactPhone(p.verifiedPhone),
+    normEmail: (p.verifiedEmail || '').trim().toLowerCase(),
+    classesLowerSet: null,
+    actsLowerSet: null,
+    activeSessionIdSet: null,
+    activeSessionIds: null
+  }
+}
+
+function computeFastTokenSimilarity(
+  descA: ParticipantDetectionDescriptor,
+  descB: ParticipantDetectionDescriptor
+): {
+  exactSubsetMatch: boolean
+  matchedTokens: number
+  tokenOverlapRatio: number
+  fuzzyTokenRatio: number
+  phoneticOverlapRatio: number
+} {
+  const tokensA = descA.tokens
+  const tokensB = descB.tokens
+  const lenA = tokensA.length
+  const lenB = tokensB.length
+
+  if (lenA === 0 || lenB === 0) {
+    return {
+      exactSubsetMatch: false,
+      matchedTokens: 0,
+      tokenOverlapRatio: 0,
+      fuzzyTokenRatio: 0,
+      phoneticOverlapRatio: 0
+    }
+  }
+
+  const aIsShorter = lenA <= lenB
+  const shorter = aIsShorter ? tokensA : tokensB
+  const shorterPhonetic = aIsShorter ? descA.phoneticTokens : descB.phoneticTokens
+  const longer = aIsShorter ? tokensB : tokensA
+  const longerSet = aIsShorter ? descB.tokenSet : descA.tokenSet
+  const longerPhoneticSet = aIsShorter ? descB.phoneticSet : descA.phoneticSet
+  const shorterLen = shorter.length
+
+  let exactMatched = 0
+  let phoneticMatched = 0
+  for (let i = 0; i < shorterLen; i++) {
+    if (longerSet.has(shorter[i])) {
+      exactMatched++
+      phoneticMatched++
+    } else if (longerPhoneticSet.has(shorterPhonetic[i])) {
+      phoneticMatched++
+    }
+  }
+
+  const exactSubsetMatch = shorterLen >= 2 && exactMatched === shorterLen
+  if (exactMatched === shorterLen) {
+    return {
+      exactSubsetMatch,
+      matchedTokens: exactMatched,
+      tokenOverlapRatio: 1,
+      fuzzyTokenRatio: 1,
+      phoneticOverlapRatio: 1
+    }
+  }
+
+  // Each unmatched token contributes at most 1.0 (only if bestTokSim >= 0.72).
+  // In detectDuplicateParticipants, fuzzyTokenRatio only influences the result when >= 0.74.
+  // Therefore at most floor(shorterLen * (1 - 0.74)) tokens can fail (< 0.72).
+  const maxAllowedFailures = Math.floor(shorterLen * 0.26)
+  let failures = 0
+  let fuzzyScoreSum = exactMatched
+
+  for (let i = 0; i < shorterLen; i++) {
+    const tok = shorter[i]
+    if (longerSet.has(tok)) continue
+
+    let bestTokSim = 0
+    for (let j = 0; j < longer.length; j++) {
+      const candidate = longer[j]
+      const sim = computeNormalizedLevenshteinSimilarity(
+        tok,
+        candidate,
+        Math.max(0.72, bestTokSim)
+      )
+      if (sim > bestTokSim) bestTokSim = sim
+    }
+    if (bestTokSim >= 0.72) {
+      fuzzyScoreSum += bestTokSim
+    } else {
+      failures++
+      if (failures > maxAllowedFailures) {
+        fuzzyScoreSum = 0
+        break
+      }
+    }
+  }
+
+  return {
+    exactSubsetMatch,
+    matchedTokens: exactMatched,
+    tokenOverlapRatio: exactMatched / shorterLen,
+    fuzzyTokenRatio: fuzzyScoreSum / shorterLen,
+    phoneticOverlapRatio: phoneticMatched / shorterLen
+  }
 }
 
 export interface DetectDuplicateParticipantsParams {
@@ -543,10 +836,28 @@ export function detectDuplicateParticipants(
     return []
   }
 
+  const pSig =
+    participants.length > 0
+      ? `${participants.length}:${participants[0].key}:${participants[participants.length - 1].key}:${participants[0].fullName}:${participants[0].totalAttendanceRecords}`
+      : '0'
+  const uSig = unitScopeIds === null ? 'all' : unitScopeIds.slice().sort().join(',')
+  const cSig = existingCases.map((c) => `${c.id}:${c.status}:${c.updatedAt}`).join(',')
+  const dSig =
+    dismissedFingerprints.size > 0 ? Array.from(dismissedFingerprints).sort().join(',') : ''
+  const detectCacheKey = `${pSig}|${uSig}|${cSig}|${dSig}|${minimumConfidenceScore}`
+
+  const cachedSuggestions = detectMemoCache.get(detectCacheKey)
+  if (cachedSuggestions) {
+    return cachedSuggestions
+  }
+
+  const unitScopeSet =
+    Array.isArray(unitScopeIds) && unitScopeIds.length > 0 ? new Set(unitScopeIds) : null
+
   const eligible = participants.filter((p) => {
     if (p.isMerged) return false
-    if (Array.isArray(unitScopeIds) && unitScopeIds.length > 0) {
-      return Boolean(p.homeUnitId && unitScopeIds.includes(p.homeUnitId))
+    if (unitScopeSet) {
+      return Boolean(p.homeUnitId && unitScopeSet.has(p.homeUnitId))
     }
     return true
   })
@@ -559,30 +870,38 @@ export function detectDuplicateParticipants(
       dismissedFpSet.add(c.candidateFingerprint)
     }
   })
+  const hasCasesOrDismissals = dismissedFpSet.size > 0 || caseByFingerprint.size > 0
 
+  const descriptors = eligible.map(createDetectionDescriptor)
   const suggestions: DuplicateSuggestion[] = []
 
-  for (let i = 0; i < eligible.length; i++) {
-    const a = eligible[i]
-    for (let j = i + 1; j < eligible.length; j++) {
-      const b = eligible[j]
+  for (let i = 0; i < descriptors.length; i++) {
+    const descA = descriptors[i]
+    const a = descA.participant
+    const normA = descA.normName
 
-      const fingerprint = buildCandidateFingerprint([a, b])
-      if (dismissedFpSet.has(fingerprint)) continue
+    for (let j = i + 1; j < descriptors.length; j++) {
+      const descB = descriptors[j]
+      const b = descB.participant
+      const normB = descB.normName
 
-      const existingCase = caseByFingerprint.get(fingerprint) || null
-      if (existingCase && existingCase.status === 'merged') continue
+      let fingerprint = ''
+      let existingCase: DuplicateCaseRecord | null = null
+      if (hasCasesOrDismissals) {
+        fingerprint =
+          descA.fpKey.localeCompare(descB.fpKey) <= 0
+            ? `${descA.fpKey}|${descB.fpKey}`
+            : `${descB.fpKey}|${descA.fpKey}`
+        if (dismissedFpSet.has(fingerprint)) continue
+        existingCase = caseByFingerprint.get(fingerprint) || null
+        if (existingCase && existingCase.status === 'merged') continue
+      }
 
       const reasons: DuplicateMatchReason[] = []
       let score = 0
       let identitySignalWeight = 0
 
       // 1. Name comparison (rearranged tokens, partial middle name match, fuzzy spelling)
-      const normA = normalizeParticipantName(a.fullName)
-      const normB = normalizeParticipantName(b.fullName)
-      const tokenSim = computeTokenSimilarity(a.fullName, b.fullName)
-      const levSim = computeLevenshteinSimilarity(a.fullName, b.fullName)
-
       if (normA && normA === normB) {
         score += 62
         identitySignalWeight += 62
@@ -592,54 +911,86 @@ export function detectDuplicateParticipants(
           weight: 62,
           detail: `"${a.fullName}" and "${b.fullName}" match exactly after normalization.`
         })
-      } else if (tokenSim.exactSubsetMatch) {
-        score += 58
-        identitySignalWeight += 58
-        reasons.push({
-          code: 'NAME_TOKEN_REARRANGEMENT',
-          label: 'Reordered / partial name tokens match',
-          weight: 58,
-          detail: `All ${tokenSim.matchedTokens} primary name parts in "${a.fullName}" / "${b.fullName}" match in a different order or with an extra name.`
-        })
-      } else if (tokenSim.fuzzyTokenRatio >= 0.78 || levSim >= 0.74) {
-        const w = Math.round(Math.max(tokenSim.fuzzyTokenRatio, levSim) * 52)
-        score += w
-        identitySignalWeight += w
-        reasons.push({
-          code: 'NAME_SPELLING_SIMILARITY',
-          label: 'Likely name spelling variation or transposition',
-          weight: w,
-          detail: `High name similarity (${Math.round(Math.max(tokenSim.fuzzyTokenRatio, levSim) * 100)}%).`
-        })
-      } else if (tokenSim.phoneticOverlapRatio >= 0.75 && tokenSim.matchedTokens >= 1) {
-        score += 42
-        identitySignalWeight += 42
-        reasons.push({
-          code: 'NAME_PHONETIC_MATCH',
-          label: 'Phonetic / regional spelling similarity',
-          weight: 42,
-          detail: `Names share phonetic components between "${a.fullName}" and "${b.fullName}".`
-        })
+      } else {
+        const tokenSim = computeFastTokenSimilarity(descA, descB)
+        if (tokenSim.exactSubsetMatch) {
+          score += 58
+          identitySignalWeight += 58
+          reasons.push({
+            code: 'NAME_TOKEN_REARRANGEMENT',
+            label: 'Reordered / partial name tokens match',
+            weight: 58,
+            detail: `All ${tokenSim.matchedTokens} primary name parts in "${a.fullName}" / "${b.fullName}" match in a different order or with an extra name.`
+          })
+        } else {
+          const minLevNeeded = Math.max(0.74, tokenSim.fuzzyTokenRatio)
+          let levSim = 0
+          if (
+            passesCharMultisetUpperBound(
+              descA.nameCharVec,
+              descA.nameSpaces,
+              descA.nameLen,
+              descB.nameCharVec,
+              descB.nameSpaces,
+              descB.nameLen,
+              minLevNeeded
+            )
+          ) {
+            levSim = computeNormalizedLevenshteinSimilarity(normA, normB, minLevNeeded)
+          }
+
+          if (tokenSim.fuzzyTokenRatio >= 0.78 || levSim >= 0.74) {
+            const bestNameSim = Math.max(tokenSim.fuzzyTokenRatio, levSim)
+            const w = Math.round(bestNameSim * 52)
+            score += w
+            identitySignalWeight += w
+            reasons.push({
+              code: 'NAME_SPELLING_SIMILARITY',
+              label: 'Likely name spelling variation or transposition',
+              weight: w,
+              detail: `High name similarity (${Math.round(bestNameSim * 100)}%).`
+            })
+          } else if (tokenSim.phoneticOverlapRatio >= 0.75 && tokenSim.matchedTokens >= 1) {
+            score += 42
+            identitySignalWeight += 42
+            reasons.push({
+              code: 'NAME_PHONETIC_MATCH',
+              label: 'Phonetic / regional spelling similarity',
+              weight: 42,
+              detail: `Names share phonetic components between "${a.fullName}" and "${b.fullName}".`
+            })
+          }
+        }
       }
 
       // Preferred name cross-match
-      if (a.preferredName && b.fullName) {
-        const prefSim = computeLevenshteinSimilarity(a.preferredName, b.fullName)
-        if (prefSim >= 0.8) {
-          score += 22
-          identitySignalWeight += 22
-          reasons.push({
-            code: 'PREFERRED_NAME_MATCH',
-            label: 'Preferred name matches alternate record',
-            weight: 22
-          })
+      if (descA.normPrefName && normB && descA.prefCharVec) {
+        if (
+          passesCharMultisetUpperBound(
+            descA.prefCharVec,
+            descA.prefSpaces,
+            descA.prefLen,
+            descB.nameCharVec,
+            descB.nameSpaces,
+            descB.nameLen,
+            0.8
+          )
+        ) {
+          const prefSim = computeNormalizedLevenshteinSimilarity(descA.normPrefName, normB, 0.8)
+          if (prefSim >= 0.8) {
+            score += 22
+            identitySignalWeight += 22
+            reasons.push({
+              code: 'PREFERRED_NAME_MATCH',
+              label: 'Preferred name matches alternate record',
+              weight: 22
+            })
+          }
         }
       }
 
       // 2. Contact / verified identity match (without exposing PII unless authorized)
-      const phoneA = normalizeContactPhone(a.verifiedPhone)
-      const phoneB = normalizeContactPhone(b.verifiedPhone)
-      if (phoneA && phoneB && phoneA === phoneB) {
+      if (descA.normPhone && descB.normPhone && descA.normPhone === descB.normPhone) {
         score += 36
         identitySignalWeight += 36
         reasons.push({
@@ -649,9 +1000,7 @@ export function detectDuplicateParticipants(
         })
       }
 
-      const emailA = (a.verifiedEmail || '').trim().toLowerCase()
-      const emailB = (b.verifiedEmail || '').trim().toLowerCase()
-      if (emailA && emailB && emailA === emailB) {
+      if (descA.normEmail && descB.normEmail && descA.normEmail === descB.normEmail) {
         score += 36
         identitySignalWeight += 36
         reasons.push({
@@ -664,8 +1013,18 @@ export function detectDuplicateParticipants(
       // Guardrail: never suggest completely unrelated names solely from class/unit
       if (identitySignalWeight < 35) continue
 
-      // 3. Class & activity participation overlap
-      const classesA = new Set(a.classesAttended.map((c) => c.toLowerCase()))
+      if (!fingerprint) {
+        fingerprint =
+          descA.fpKey.localeCompare(descB.fpKey) <= 0
+            ? `${descA.fpKey}|${descB.fpKey}`
+            : `${descB.fpKey}|${descA.fpKey}`
+      }
+
+      // 3. Class & activity participation overlap (lazily cached on descriptor)
+      if (!descA.classesLowerSet) {
+        descA.classesLowerSet = new Set(a.classesAttended.map((c) => c.toLowerCase()))
+      }
+      const classesA = descA.classesLowerSet
       const sharedClasses = b.classesAttended.filter((c) => classesA.has(c.toLowerCase()))
       if (sharedClasses.length > 0) {
         score += 12
@@ -676,7 +1035,10 @@ export function detectDuplicateParticipants(
         })
       }
 
-      const actsA = new Set(a.activitiesAttended.map((act) => act.toLowerCase()))
+      if (!descA.actsLowerSet) {
+        descA.actsLowerSet = new Set(a.activitiesAttended.map((act) => act.toLowerCase()))
+      }
+      const actsA = descA.actsLowerSet
       const sharedActs = b.activitiesAttended.filter((act) => actsA.has(act.toLowerCase()))
       if (sharedActs.length > 0) {
         score += 8
@@ -717,12 +1079,22 @@ export function detectDuplicateParticipants(
       }
 
       // 5. Attendance session pattern (complementary or overlapping)
-      const sessA = new Set(
-        a.recentSessions.filter((s) => !s.isVoided).map((s) => s.sessionId)
-      )
-      const activeSessB = b.recentSessions.filter((s) => !s.isVoided).map((s) => s.sessionId)
+      if (!descA.activeSessionIdSet) {
+        descA.activeSessionIds = a.recentSessions
+          .filter((s) => !s.isVoided)
+          .map((s) => s.sessionId)
+        descA.activeSessionIdSet = new Set(descA.activeSessionIds)
+      }
+      if (!descB.activeSessionIds) {
+        descB.activeSessionIds = b.recentSessions
+          .filter((s) => !s.isVoided)
+          .map((s) => s.sessionId)
+        descB.activeSessionIdSet = new Set(descB.activeSessionIds)
+      }
+      const sessA = descA.activeSessionIdSet
+      const activeSessB = descB.activeSessionIds
       const overlappingCount = activeSessB.filter((sid) => sessA.has(sid)).length
-      const combinedDistinct = new Set([...Array.from(sessA), ...activeSessB]).size
+      const combinedDistinct = new Set([...(descA.activeSessionIds || []), ...activeSessB]).size
 
       if (sessA.size > 0 && activeSessB.length > 0) {
         if (overlappingCount === 0) {
@@ -771,7 +1143,13 @@ export function detectDuplicateParticipants(
     }
   }
 
-  return suggestions.sort((a, b) => b.confidenceScore - a.confidenceScore)
+  const sortedResult = suggestions.sort((a, b) => b.confidenceScore - a.confidenceScore)
+  if (detectMemoCache.size >= 12) {
+    const oldestKey = detectMemoCache.keys().next().value
+    if (oldestKey !== undefined) detectMemoCache.delete(oldestKey)
+  }
+  detectMemoCache.set(detectCacheKey, sortedResult)
+  return sortedResult
 }
 
 export function computeLocalMergePreview(
@@ -947,6 +1325,31 @@ export function computeLocalMergePreview(
   }
 }
 
+const RECONCILIATION_CACHE_TTL_MS = 45_000
+
+const datasetCache = new Map<
+  string,
+  { timestamp: number; data: ParticipantIdentitySummary[] }
+>()
+const datasetInflight = new Map<string, Promise<ParticipantIdentitySummary[]>>()
+
+let duplicateCasesCache: { timestamp: number; data: DuplicateCaseRecord[] } | null = null
+let duplicateCasesInflight: Promise<DuplicateCaseRecord[]> | null = null
+
+let mergeEventsCache: { timestamp: number; data: ParticipantMergeEventRecord[] } | null = null
+let mergeEventsInflight: Promise<ParticipantMergeEventRecord[]> | null = null
+
+export function invalidateReconciliationCache(): void {
+  datasetCache.clear()
+  datasetInflight.clear()
+  duplicateCasesCache = null
+  duplicateCasesInflight = null
+  mergeEventsCache = null
+  mergeEventsInflight = null
+  summariesMemoCache.clear()
+  detectMemoCache.clear()
+}
+
 export const participantDuplicateService = {
   normalizeParticipantName,
   tokenizeName,
@@ -959,6 +1362,7 @@ export const participantDuplicateService = {
   buildParticipantIdentitySummaries,
   detectDuplicateParticipants,
   computeLocalMergePreview,
+  invalidateReconciliationCache,
 
   /**
    * Fetches scoped members, attendance records (including voided for safe preview),
@@ -968,226 +1372,308 @@ export const participantDuplicateService = {
     unitScopeIds: string[] | null
     canViewVerifiedContact?: boolean
     units: StakeUnit[]
+    forceRefresh?: boolean
   }): Promise<ParticipantIdentitySummary[]> {
-    const { unitScopeIds, canViewVerifiedContact = false, units } = params
+    const { unitScopeIds, canViewVerifiedContact = false, units, forceRefresh = false } = params
 
     if (Array.isArray(unitScopeIds) && unitScopeIds.length === 0) {
       return []
     }
 
-    let membersQuery = supabase
-      .from('members')
-      .select('*, stake_units(unit_name)')
-      .order('full_name', { ascending: true })
+    const scopeKey = unitScopeIds === null ? 'all' : unitScopeIds.slice().sort().join(',')
+    const cacheKey = `${scopeKey}|${canViewVerifiedContact ? '1' : '0'}|${units.length}`
 
-    if (Array.isArray(unitScopeIds) && unitScopeIds.length > 0) {
-      membersQuery = membersQuery.in('home_unit_id', unitScopeIds)
+    if (!forceRefresh) {
+      const hit = datasetCache.get(cacheKey)
+      if (hit && Date.now() - hit.timestamp < RECONCILIATION_CACHE_TTL_MS) {
+        return hit.data
+      }
+      const pending = datasetInflight.get(cacheKey)
+      if (pending) {
+        return pending
+      }
     }
 
-    let sessionsQuery = supabase
-      .from('activity_sessions')
-      .select('id, activity_id, session_title, session_date, start_time, scheduled_end_time, status, activities(title, category)')
-      .order('session_date', { ascending: false })
-      .limit(500)
+    const requestPromise = (async () => {
+      let membersQuery = supabase
+        .from('members')
+        .select(
+          'id, member_number, full_name, preferred_name, gender, phone_number, email, home_unit_id, membership_classification, is_active, is_merged, merged_into_member_id, created_at, stake_units(unit_name)'
+        )
+        .order('full_name', { ascending: true })
 
-    let attQuery = supabase
-      .from('attendance_records')
-      .select('id, session_id, member_id, recorded_unit_id, selected_class, additional_classes, check_in_time, is_voided, void_reason, correction_id, is_manual_adjustment')
+      if (Array.isArray(unitScopeIds) && unitScopeIds.length > 0) {
+        membersQuery = membersQuery.in('home_unit_id', unitScopeIds)
+      }
 
-    if (Array.isArray(unitScopeIds) && unitScopeIds.length > 0) {
-      attQuery = attQuery.in('recorded_unit_id', unitScopeIds)
-    }
+      const sessionsQuery = supabase
+        .from('activity_sessions')
+        .select(
+          'id, activity_id, session_title, session_date, start_time, scheduled_end_time, status, activities(title, category)'
+        )
+        .order('session_date', { ascending: false })
+        .limit(500)
 
-    let visQuery = supabase
-      .from('session_visitors')
-      .select('id, session_id, full_name, contact_phone, is_church_member, inviting_unit_id, selected_class, is_voided, merged_into_member_id, merged_at, merge_event_id, created_at')
-
-    if (Array.isArray(unitScopeIds) && unitScopeIds.length > 0) {
-      visQuery = visQuery.in('inviting_unit_id', unitScopeIds)
-    }
-
-    const [membersRes, sessionsRes, rawAttRes, rawVisRes] = await Promise.all([
-      membersQuery,
-      sessionsQuery,
-      attQuery,
-      visQuery
-    ])
-
-    if (membersRes.error) {
-      throw new Error(`Failed to fetch participant members: ${membersRes.error.message}`)
-    }
-
-    let attData = rawAttRes.data as any[] | null
-    if (
-      rawAttRes.error &&
-      rawAttRes.error.message.toLowerCase().includes('additional_classes')
-    ) {
-      let fallbackAtt = supabase
+      let attQuery = supabase
         .from('attendance_records')
-        .select('id, session_id, member_id, recorded_unit_id, selected_class, check_in_time, is_voided, void_reason, correction_id, is_manual_adjustment')
-      if (Array.isArray(unitScopeIds) && unitScopeIds.length > 0) {
-        fallbackAtt = fallbackAtt.in('recorded_unit_id', unitScopeIds)
-      }
-      const ret = await fallbackAtt
-      attData = ret.data as any[] | null
-    }
+        .select(
+          'id, session_id, member_id, recorded_unit_id, selected_class, additional_classes, check_in_time, is_voided, void_reason, correction_id, is_manual_adjustment'
+        )
 
-    let visData = rawVisRes.data as any[] | null
-    if (
-      rawVisRes.error &&
-      rawVisRes.error.message.toLowerCase().includes('merged_into_member_id')
-    ) {
-      let fallbackVis = supabase
+      if (Array.isArray(unitScopeIds) && unitScopeIds.length > 0) {
+        attQuery = attQuery.in('recorded_unit_id', unitScopeIds)
+      }
+
+      let visQuery = supabase
         .from('session_visitors')
-        .select('id, session_id, full_name, contact_phone, is_church_member, inviting_unit_id, selected_class, is_voided, created_at')
+        .select(
+          'id, session_id, full_name, contact_phone, is_church_member, inviting_unit_id, selected_class, is_voided, merged_into_member_id, merged_at, merge_event_id, created_at'
+        )
+
       if (Array.isArray(unitScopeIds) && unitScopeIds.length > 0) {
-        fallbackVis = fallbackVis.in('inviting_unit_id', unitScopeIds)
+        visQuery = visQuery.in('inviting_unit_id', unitScopeIds)
       }
-      const ret = await fallbackVis
-      visData = ret.data as any[] | null
+
+      const [membersRes, sessionsRes, rawAttRes, rawVisRes] = await Promise.all([
+        membersQuery,
+        sessionsQuery,
+        attQuery,
+        visQuery
+      ])
+
+      if (membersRes.error) {
+        throw new Error(`Failed to fetch participant members: ${membersRes.error.message}`)
+      }
+
+      let attData = rawAttRes.data as any[] | null
+      if (
+        rawAttRes.error &&
+        rawAttRes.error.message.toLowerCase().includes('additional_classes')
+      ) {
+        let fallbackAtt = supabase
+          .from('attendance_records')
+          .select(
+            'id, session_id, member_id, recorded_unit_id, selected_class, check_in_time, is_voided, void_reason, correction_id, is_manual_adjustment'
+          )
+        if (Array.isArray(unitScopeIds) && unitScopeIds.length > 0) {
+          fallbackAtt = fallbackAtt.in('recorded_unit_id', unitScopeIds)
+        }
+        const ret = await fallbackAtt
+        attData = ret.data as any[] | null
+      }
+
+      let visData = rawVisRes.data as any[] | null
+      if (
+        rawVisRes.error &&
+        rawVisRes.error.message.toLowerCase().includes('merged_into_member_id')
+      ) {
+        let fallbackVis = supabase
+          .from('session_visitors')
+          .select(
+            'id, session_id, full_name, contact_phone, is_church_member, inviting_unit_id, selected_class, is_voided, created_at'
+          )
+        if (Array.isArray(unitScopeIds) && unitScopeIds.length > 0) {
+          fallbackVis = fallbackVis.in('inviting_unit_id', unitScopeIds)
+        }
+        const ret = await fallbackVis
+        visData = ret.data as any[] | null
+      }
+
+      const members: MemberRecord[] = (membersRes.data || []).map((m: any) => ({
+        id: m.id,
+        memberNumber: m.member_number,
+        fullName: m.full_name,
+        preferredName: m.preferred_name,
+        gender: m.gender,
+        phoneNumber: canViewVerifiedContact ? m.phone_number : null,
+        email: canViewVerifiedContact ? m.email : null,
+        homeUnitId: m.home_unit_id,
+        homeUnitName: m.stake_units?.unit_name,
+        membershipClassification: m.membership_classification || 'member',
+        isActive: m.is_active,
+        isMerged: Boolean(m.is_merged),
+        mergedIntoMemberId: m.merged_into_member_id || null,
+        createdAt: m.created_at
+      }))
+
+      const sessions: ActivitySession[] = (sessionsRes.data || []).map((s: any) => ({
+        id: s.id,
+        activityId: s.activity_id,
+        activityTitle: s.activities?.title || s.session_title,
+        activityCategory: s.activities?.category,
+        sessionTitle: s.session_title,
+        sessionDate: s.session_date,
+        startTime: s.start_time,
+        scheduledEndTime: s.scheduled_end_time,
+        status: s.status,
+        maxTerminals: 1,
+        timezone: 'Africa/Lagos',
+        visitorRegistrationEnabled: true,
+        createdAt: s.session_date
+      }))
+
+      const attendanceRecords: AttendanceRecord[] = (attData || []).map((a: any) => ({
+        id: a.id,
+        sessionId: a.session_id,
+        memberId: a.member_id,
+        attendeeName: 'Member',
+        isNonMember: false,
+        unitId: a.recorded_unit_id,
+        selectedClass: a.selected_class,
+        additionalClasses: Array.isArray(a.additional_classes) ? a.additional_classes : null,
+        checkInTime: a.check_in_time,
+        isVoided: Boolean(a.is_voided),
+        voidReason: a.void_reason,
+        correctionId: a.correction_id,
+        isManualAdjustment: Boolean(a.is_manual_adjustment)
+      }))
+
+      const sessionVisitors: SessionVisitor[] = (visData || []).map((v: any) => ({
+        id: v.id,
+        sessionId: v.session_id,
+        fullName: v.full_name,
+        contactPhone: canViewVerifiedContact ? v.contact_phone : null,
+        isChurchMember: Boolean(v.is_church_member),
+        invitingUnitId: v.inviting_unit_id,
+        selectedClass: v.selected_class,
+        isVoided: Boolean(v.is_voided),
+        mergedIntoMemberId: v.merged_into_member_id || null,
+        mergedAt: v.merged_at || null,
+        mergeEventId: v.merge_event_id || null,
+        createdAt: v.created_at
+      }))
+
+      const built = buildParticipantIdentitySummaries({
+        members,
+        attendanceRecords,
+        sessionVisitors,
+        sessions,
+        units,
+        canViewVerifiedContact
+      })
+      datasetCache.set(cacheKey, { timestamp: Date.now(), data: built })
+      return built
+    })()
+
+    datasetInflight.set(cacheKey, requestPromise)
+    try {
+      return await requestPromise
+    } finally {
+      datasetInflight.delete(cacheKey)
     }
-
-    const members: MemberRecord[] = (membersRes.data || []).map((m: any) => ({
-      id: m.id,
-      memberNumber: m.member_number,
-      fullName: m.full_name,
-      preferredName: m.preferred_name,
-      gender: m.gender,
-      phoneNumber: canViewVerifiedContact ? m.phone_number : null,
-      email: canViewVerifiedContact ? m.email : null,
-      homeUnitId: m.home_unit_id,
-      homeUnitName: m.stake_units?.unit_name,
-      membershipClassification: m.membership_classification || 'member',
-      isActive: m.is_active,
-      isMerged: Boolean(m.is_merged),
-      mergedIntoMemberId: m.merged_into_member_id || null,
-      createdAt: m.created_at
-    }))
-
-    const sessions: ActivitySession[] = (sessionsRes.data || []).map((s: any) => ({
-      id: s.id,
-      activityId: s.activity_id,
-      activityTitle: s.activities?.title || s.session_title,
-      activityCategory: s.activities?.category,
-      sessionTitle: s.session_title,
-      sessionDate: s.session_date,
-      startTime: s.start_time,
-      scheduledEndTime: s.scheduled_end_time,
-      status: s.status,
-      maxTerminals: 1,
-      timezone: 'Africa/Lagos',
-      visitorRegistrationEnabled: true,
-      createdAt: s.session_date
-    }))
-
-    const attendanceRecords: AttendanceRecord[] = (attData || []).map((a: any) => ({
-      id: a.id,
-      sessionId: a.session_id,
-      memberId: a.member_id,
-      attendeeName: 'Member',
-      isNonMember: false,
-      unitId: a.recorded_unit_id,
-      selectedClass: a.selected_class,
-      additionalClasses: Array.isArray(a.additional_classes) ? a.additional_classes : null,
-      checkInTime: a.check_in_time,
-      isVoided: Boolean(a.is_voided),
-      voidReason: a.void_reason,
-      correctionId: a.correction_id,
-      isManualAdjustment: Boolean(a.is_manual_adjustment)
-    }))
-
-    const sessionVisitors: SessionVisitor[] = (visData || []).map((v: any) => ({
-      id: v.id,
-      sessionId: v.session_id,
-      fullName: v.full_name,
-      contactPhone: canViewVerifiedContact ? v.contact_phone : null,
-      isChurchMember: Boolean(v.is_church_member),
-      invitingUnitId: v.inviting_unit_id,
-      selectedClass: v.selected_class,
-      isVoided: Boolean(v.is_voided),
-      mergedIntoMemberId: v.merged_into_member_id || null,
-      mergedAt: v.merged_at || null,
-      mergeEventId: v.merge_event_id || null,
-      createdAt: v.created_at
-    }))
-
-    return buildParticipantIdentitySummaries({
-      members,
-      attendanceRecords,
-      sessionVisitors,
-      sessions,
-      units,
-      canViewVerifiedContact
-    })
   },
 
-  async listDuplicateCases(): Promise<DuplicateCaseRecord[]> {
-    const { data, error } = await supabase
-      .from('participant_duplicate_cases')
-      .select('*')
-      .order('updated_at', { ascending: false })
-
-    if (error) {
-      if (isMissingMigrationError(error.message)) return []
-      throw new Error(`Failed to load duplicate cases: ${error.message}`)
+  async listDuplicateCases(forceRefresh = false): Promise<DuplicateCaseRecord[]> {
+    if (
+      !forceRefresh &&
+      duplicateCasesCache &&
+      Date.now() - duplicateCasesCache.timestamp < RECONCILIATION_CACHE_TTL_MS
+    ) {
+      return duplicateCasesCache.data
+    }
+    if (!forceRefresh && duplicateCasesInflight) {
+      return duplicateCasesInflight
     }
 
-    return (data || []).map((c: any) => ({
-      id: c.id,
-      source: c.source,
-      status: c.status,
-      confidenceScore: c.confidence_score !== null ? Number(c.confidence_score) : null,
-      confidenceLevel: c.confidence_level || null,
-      matchReasons: c.match_reasons || [],
-      candidateFingerprint: c.candidate_fingerprint,
-      participantRefs: c.participant_refs || [],
-      unitIds: c.unit_ids || [],
-      submittedBy: c.submitted_by || null,
-      submittedByRole: c.submitted_by_role || null,
-      submissionNote: c.submission_note || null,
-      dismissedBy: c.dismissed_by || null,
-      dismissedAt: c.dismissed_at || null,
-      dismissalReason: c.dismissal_reason || null,
-      mergeEventId: c.merge_event_id || null,
-      createdAt: c.created_at,
-      updatedAt: c.updated_at
-    }))
+    const requestPromise = (async () => {
+      const { data, error } = await supabase
+        .from('participant_duplicate_cases')
+        .select('*')
+        .order('updated_at', { ascending: false })
+
+      if (error) {
+        if (isMissingMigrationError(error.message)) return []
+        throw new Error(`Failed to load duplicate cases: ${error.message}`)
+      }
+
+      const mapped = (data || []).map((c: any) => ({
+        id: c.id,
+        source: c.source,
+        status: c.status,
+        confidenceScore: c.confidence_score !== null ? Number(c.confidence_score) : null,
+        confidenceLevel: c.confidence_level || null,
+        matchReasons: c.match_reasons || [],
+        candidateFingerprint: c.candidate_fingerprint,
+        participantRefs: c.participant_refs || [],
+        unitIds: c.unit_ids || [],
+        submittedBy: c.submitted_by || null,
+        submittedByRole: c.submitted_by_role || null,
+        submissionNote: c.submission_note || null,
+        dismissedBy: c.dismissed_by || null,
+        dismissedAt: c.dismissed_at || null,
+        dismissalReason: c.dismissal_reason || null,
+        mergeEventId: c.merge_event_id || null,
+        createdAt: c.created_at,
+        updatedAt: c.updated_at
+      }))
+      duplicateCasesCache = { timestamp: Date.now(), data: mapped }
+      return mapped
+    })()
+
+    duplicateCasesInflight = requestPromise
+    try {
+      return await requestPromise
+    } finally {
+      duplicateCasesInflight = null
+    }
   },
 
-  async listMergeEvents(): Promise<ParticipantMergeEventRecord[]> {
-    const { data, error } = await supabase
-      .from('participant_merge_events')
-      .select('*')
-      .order('created_at', { ascending: false })
-
-    if (error) {
-      if (isMissingMigrationError(error.message)) return []
-      throw new Error(`Failed to load merge history: ${error.message}`)
+  async listMergeEvents(forceRefresh = false): Promise<ParticipantMergeEventRecord[]> {
+    if (
+      !forceRefresh &&
+      mergeEventsCache &&
+      Date.now() - mergeEventsCache.timestamp < RECONCILIATION_CACHE_TTL_MS
+    ) {
+      return mergeEventsCache.data
+    }
+    if (!forceRefresh && mergeEventsInflight) {
+      return mergeEventsInflight
     }
 
-    return (data || []).map((e: any) => ({
-      id: e.id,
-      duplicateCaseId: e.duplicate_case_id || null,
-      source: e.source,
-      initiatedBy: e.initiated_by || null,
-      executedBy: e.executed_by,
-      executedByRole: e.executed_by_role,
-      reason: e.reason,
-      survivingParticipantType: e.surviving_participant_type,
-      survivingMemberId: e.surviving_member_id || null,
-      survivingSnapshotBefore: e.surviving_snapshot_before || {},
-      survivingSnapshotAfter: e.surviving_snapshot_after || {},
-      fieldSelections: e.field_selections || {},
-      mergedRecordsSnapshot: e.merged_records_snapshot || [],
-      attendanceReconciliationSummary: e.attendance_reconciliation_summary || {},
-      affectedUnitIds: e.affected_unit_ids || [],
-      affectedReportIds: e.affected_report_ids || [],
-      status: e.status,
-      reversedBy: e.reversed_by || null,
-      reversedAt: e.reversed_at || null,
-      reversalReason: e.reversal_reason || null,
-      createdAt: e.created_at
-    }))
+    const requestPromise = (async () => {
+      const { data, error } = await supabase
+        .from('participant_merge_events')
+        .select('*')
+        .order('created_at', { ascending: false })
+
+      if (error) {
+        if (isMissingMigrationError(error.message)) return []
+        throw new Error(`Failed to load merge history: ${error.message}`)
+      }
+
+      const mapped = (data || []).map((e: any) => ({
+        id: e.id,
+        duplicateCaseId: e.duplicate_case_id || null,
+        source: e.source,
+        initiatedBy: e.initiated_by || null,
+        executedBy: e.executed_by,
+        executedByRole: e.executed_by_role,
+        reason: e.reason,
+        survivingParticipantType: e.surviving_participant_type,
+        survivingMemberId: e.surviving_member_id || null,
+        survivingSnapshotBefore: e.surviving_snapshot_before || {},
+        survivingSnapshotAfter: e.surviving_snapshot_after || {},
+        fieldSelections: e.field_selections || {},
+        mergedRecordsSnapshot: e.merged_records_snapshot || [],
+        attendanceReconciliationSummary: e.attendance_reconciliation_summary || {},
+        affectedUnitIds: e.affected_unit_ids || [],
+        affectedReportIds: e.affected_report_ids || [],
+        status: e.status,
+        reversedBy: e.reversed_by || null,
+        reversedAt: e.reversed_at || null,
+        reversalReason: e.reversal_reason || null,
+        createdAt: e.created_at
+      }))
+      mergeEventsCache = { timestamp: Date.now(), data: mapped }
+      return mapped
+    })()
+
+    mergeEventsInflight = requestPromise
+    try {
+      return await requestPromise
+    } finally {
+      mergeEventsInflight = null
+    }
   },
 
   async flagDuplicateCase(params: {
@@ -1215,6 +1701,8 @@ export const participantDuplicateService = {
       throw new Error(error.message)
     }
 
+    duplicateCasesCache = null
+    detectMemoCache.clear()
     return data as { caseId: string; status: string; candidateFingerprint: string }
   },
 
@@ -1244,6 +1732,8 @@ export const participantDuplicateService = {
       throw new Error(error.message)
     }
 
+    duplicateCasesCache = null
+    detectMemoCache.clear()
     return data as { success: boolean; caseId: string; status: string }
   },
 
@@ -1296,6 +1786,7 @@ export const participantDuplicateService = {
       throw new Error(error.message)
     }
 
+    invalidateReconciliationCache()
     return data as MergeExecutionResult
   },
 
@@ -1320,6 +1811,7 @@ export const participantDuplicateService = {
       throw new Error(error.message)
     }
 
+    invalidateReconciliationCache()
     return data as MergeReversalResult
   }
 }
