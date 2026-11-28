@@ -2,6 +2,7 @@ import React, { createContext, useContext, useState, useEffect, useRef } from 'r
 import { UserProfile, AppRole, UserUnitAssignment } from '../types/database'
 import {
   authService,
+  normalizeAppRoles,
   validateAuthorizedProfile,
   parseAuthCallbackUrl
 } from '../services/authService'
@@ -45,12 +46,13 @@ export interface DerivedLeadershipAccess {
  * Exported for unit testing across all leadership and clerk roles.
  */
 export function deriveLeadershipAccess(
-  roles: AppRole[],
+  rawRoles: AppRole[],
   unitAssignments: UserUnitAssignment[] = [],
   isStakePresident = false,
   isStakeWideAuthorized = false,
   canMergeDuplicates = false
 ): DerivedLeadershipAccess {
+  const roles = normalizeAppRoles(rawRoles)
   const isSystemAdmin = roles.includes('system_admin')
   // Strictly system_admin or stake_presidency (governs session reopening, user directory, and audit logs)
   const isStakeLeader = isSystemAdmin || roles.includes('stake_presidency')
@@ -69,10 +71,18 @@ export function deriveLeadershipAccess(
 
   const canManageActivities = isStakeLeader || roles.includes('ysa_leader')
 
-  // Only count unit assignments where the user also holds the matching role in user_roles
-  const validAssignments = unitAssignments.filter(
-    (ua) => ua.unitId && roles.includes(ua.assignedRole)
-  )
+  // Only count unit assignments where the user also holds the matching canonical role in user_roles
+  const validAssignments = unitAssignments
+    .map((ua) => {
+      const canonicalAssigned = normalizeAppRoles([ua.assignedRole])[0]
+      return canonicalAssigned
+        ? { ...ua, assignedRole: canonicalAssigned as UserUnitAssignment['assignedRole'] }
+        : null
+    })
+    .filter(
+      (ua): ua is UserUnitAssignment =>
+        Boolean(ua && ua.unitId && roles.includes(ua.assignedRole))
+    )
 
   const assignedUnitIds = Array.from(new Set(validAssignments.map((ua) => ua.unitId)))
 

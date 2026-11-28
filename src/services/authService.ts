@@ -4,6 +4,42 @@ import { UserProfile, AppRole, UserUnitAssignment } from '../types/database'
 
 export { PRODUCTION_SITE_URL, PRODUCTION_AUTH_REDIRECT_URL }
 
+export const CANONICAL_APP_ROLES: readonly AppRole[] = [
+  'system_admin',
+  'stake_presidency',
+  'ysa_leader',
+  'stake_clerk',
+  'bishop',
+  'branch_president',
+  'ward_clerk',
+  'branch_clerk'
+] as const
+
+const CANONICAL_ROLE_SET = new Set<string>(CANONICAL_APP_ROLES)
+
+/**
+ * Normalizes raw role strings from database rows or auth claims strictly against
+ * the 8 canonical lowercase AppRole identifiers, ignoring UI display labels
+ * or unknown strings.
+ */
+export function normalizeAppRoles(
+  rawRoles: readonly (string | null | undefined)[] | null | undefined
+): AppRole[] {
+  if (!Array.isArray(rawRoles)) return []
+  const seen = new Set<AppRole>()
+  const result: AppRole[] = []
+  for (const raw of rawRoles) {
+    if (typeof raw !== 'string') continue
+    const normalized = raw.trim().toLowerCase()
+    if (CANONICAL_ROLE_SET.has(normalized) && !seen.has(normalized as AppRole)) {
+      const canonical = normalized as AppRole
+      seen.add(canonical)
+      result.push(canonical)
+    }
+  }
+  return result
+}
+
 export interface AuthState {
   user: UserProfile | null
   roles: AppRole[]
@@ -358,16 +394,22 @@ export const authService = {
         }
       }
 
-      const roles = (rolesData || []).map((r: { role_name: AppRole }) => r.role_name)
-      const isStakePresident = (rolesData || []).some(
-        (r: any) => r.role_name === 'stake_presidency' && r.is_stake_president === true
+      const normalizedRows = (rolesData || []).map((r: any) => ({
+        ...r,
+        canonicalRole:
+          typeof r?.role_name === 'string' ? r.role_name.trim().toLowerCase() : ''
+      }))
+
+      const roles = normalizeAppRoles(normalizedRows.map((r) => r.canonicalRole))
+      const isStakePresident = normalizedRows.some(
+        (r) => r.canonicalRole === 'stake_presidency' && r.is_stake_president === true
       )
-      const isStakeWideAuthorized = (rolesData || []).some(
-        (r: any) => r.role_name === 'ysa_leader' && r.is_stake_wide_authorized === true
+      const isStakeWideAuthorized = normalizedRows.some(
+        (r) => r.canonicalRole === 'ysa_leader' && r.is_stake_wide_authorized === true
       )
-      const canMergeDuplicateParticipants = (rolesData || []).some(
-        (r: any) =>
-          (r.role_name === 'ysa_leader' || r.role_name === 'stake_clerk') &&
+      const canMergeDuplicateParticipants = normalizedRows.some(
+        (r) =>
+          (r.canonicalRole === 'ysa_leader' || r.canonicalRole === 'stake_clerk') &&
           r.can_merge_duplicate_participants === true
       )
 
@@ -377,14 +419,17 @@ export const authService = {
         .select('id, user_id, unit_id, assigned_role, created_at, stake_units(unit_name)')
         .eq('user_id', userId)
 
-      const unitAssignments: UserUnitAssignment[] = (unitData || []).map((u: any) => ({
-        id: u.id,
-        userId: u.user_id,
-        unitId: u.unit_id,
-        assignedRole: u.assigned_role,
-        createdAt: u.created_at,
-        unitName: u.stake_units?.unit_name
-      }))
+      const unitAssignments: UserUnitAssignment[] = (unitData || []).map((u: any) => {
+        const canonicalAssigned = normalizeAppRoles([u.assigned_role])[0]
+        return {
+          id: u.id,
+          userId: u.user_id,
+          unitId: u.unit_id,
+          assignedRole: (canonicalAssigned || u.assigned_role) as UserUnitAssignment['assignedRole'],
+          createdAt: u.created_at,
+          unitName: u.stake_units?.unit_name
+        }
+      })
 
       return {
         profile: {

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useCallback } from 'react'
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react'
 import {
   Filter,
   Download,
@@ -15,7 +15,10 @@ import {
   X,
   FileSpreadsheet,
   AlertCircle,
-  FileText
+  FileText,
+  Zap,
+  UserCheck,
+  GitCompare
 } from 'lucide-react'
 import { useAuth } from '../../context/AuthContext'
 import {
@@ -46,7 +49,9 @@ import { VisualAnalyticsView } from './VisualAnalyticsView'
 import { GatheringPlaceMonthlyReportWorkspace } from './GatheringPlaceMonthlyReportWorkspace'
 import { UnitLeaderGatheringPlaceReportsView } from './UnitLeaderGatheringPlaceReportsView'
 import { IndividualParticipationAnalyticsView } from './IndividualParticipationAnalyticsView'
-import { UserProfile } from '../../types/database'
+import { ParticipantReconciliationWorkspace } from '../reconciliation/ParticipantReconciliationWorkspace'
+import { gatheringPlaceReportService } from '../../services/gatheringPlaceReportService'
+import { GatheringPlaceMonthlyReport, UserProfile } from '../../types/database'
 
 interface ReportingWorkspaceProps {
   units: StakeUnit[]
@@ -54,7 +59,15 @@ interface ReportingWorkspaceProps {
   sessions: ActivitySession[]
   members: MemberRecord[]
   usersList?: UserProfile[]
+  initialSection?: 'standard' | 'gathering_place' | 'individual_analytics' | 'adjustments'
+  initialAdjustmentsSubtab?: 'adjustments' | 'corrections' | 'reconciliation'
+  reconciliationLaunchContext?: {
+    searchQuery?: string
+    selectedKeys?: string[]
+    nonce?: number
+  }
   onNavigateToReconciliation?: (opts?: { searchQuery?: string; selectedKeys?: string[] }) => void
+  onReconciliationCompleted?: () => void
 }
 
 const REPORT_TYPE_LABELS: Record<ReportType, string> = {
@@ -97,9 +110,14 @@ export const ReportingWorkspace: React.FC<ReportingWorkspaceProps> = ({
   sessions: _sessions,
   members,
   usersList = [],
-  onNavigateToReconciliation
+  initialSection,
+  initialAdjustmentsSubtab,
+  reconciliationLaunchContext,
+  onNavigateToReconciliation: _onNavigateToReconciliation,
+  onReconciliationCompleted
 }) => {
   const {
+    user,
     hasStakeWideReadAccess,
     reportUnitFilter,
     canGenerateGatheringPlaceReport,
@@ -108,13 +126,115 @@ export const ReportingWorkspace: React.FC<ReportingWorkspaceProps> = ({
     canApproveAttendanceAdjustment,
     canInitiateAttendanceCorrection,
     canAccessIndividualAnalytics,
+    canIdentifyDuplicateParticipants,
+    canMergeDuplicateParticipants,
+    canReverseParticipantMerge,
+    duplicateReconciliationUnitFilter,
     isStakeLeader,
     isUnitLeader
   } = useAuth()
 
+  const canAccessAdjustmentsSubtab =
+    canInitiateAttendanceAdjustment || canApproveAttendanceAdjustment || isStakeLeader
+  const canAccessCorrectionsSubtab = canInitiateAttendanceCorrection || isStakeLeader
+  const canAccessReconciliationSubtab = canIdentifyDuplicateParticipants
+  const canAccessAdjustmentsSection =
+    canAccessAdjustmentsSubtab || canAccessCorrectionsSubtab || canAccessReconciliationSubtab
+
+  const resolveDefaultAdjustmentsSubtab = useCallback(():
+    | 'adjustments'
+    | 'corrections'
+    | 'reconciliation' => {
+    if (canAccessAdjustmentsSubtab) return 'adjustments'
+    if (canAccessCorrectionsSubtab) return 'corrections'
+    return 'reconciliation'
+  }, [canAccessAdjustmentsSubtab, canAccessCorrectionsSubtab])
+
   const [activeReportSection, setActiveReportSection] = useState<
     'standard' | 'gathering_place' | 'individual_analytics' | 'adjustments'
-  >('standard')
+  >(initialSection || 'standard')
+
+  const [activeAdjustmentsSubtab, setActiveAdjustmentsSubtab] = useState<
+    'adjustments' | 'corrections' | 'reconciliation'
+  >(initialAdjustmentsSubtab || resolveDefaultAdjustmentsSubtab())
+
+  const [internalReconciliationContext, setInternalReconciliationContext] = useState<{
+    searchQuery?: string
+    selectedKeys?: string[]
+    nonce?: number
+  }>(reconciliationLaunchContext || {})
+
+  const [gpReportsForReconciliation, setGpReportsForReconciliation] = useState<
+    GatheringPlaceMonthlyReport[]
+  >([])
+
+  const userRef = useRef(user)
+  userRef.current = user
+  const lastLaunchNonceRef = useRef<number | undefined>(reconciliationLaunchContext?.nonce)
+
+  useEffect(() => {
+    if (initialSection) {
+      setActiveReportSection(initialSection)
+    }
+  }, [initialSection])
+
+  useEffect(() => {
+    if (initialAdjustmentsSubtab) {
+      setActiveAdjustmentsSubtab(initialAdjustmentsSubtab)
+    }
+  }, [initialAdjustmentsSubtab])
+
+  useEffect(() => {
+    const incomingNonce = reconciliationLaunchContext?.nonce
+    if (
+      reconciliationLaunchContext &&
+      incomingNonce !== undefined &&
+      incomingNonce !== lastLaunchNonceRef.current
+    ) {
+      lastLaunchNonceRef.current = incomingNonce
+      setInternalReconciliationContext(reconciliationLaunchContext)
+      if (initialSection) setActiveReportSection(initialSection)
+      if (initialAdjustmentsSubtab) setActiveAdjustmentsSubtab(initialAdjustmentsSubtab)
+    }
+  }, [reconciliationLaunchContext, initialSection, initialAdjustmentsSubtab])
+
+  const currentUserId = user?.id || null
+
+  useEffect(() => {
+    if (
+      activeReportSection === 'adjustments' &&
+      activeAdjustmentsSubtab === 'reconciliation' &&
+      canAccessReconciliationSubtab &&
+      currentUserId &&
+      userRef.current
+    ) {
+      let active = true
+      gatheringPlaceReportService
+        .listReports(userRef.current)
+        .then((list) => {
+          if (active) setGpReportsForReconciliation(list)
+        })
+        .catch(() => {
+          if (active) setGpReportsForReconciliation([])
+        })
+      return () => {
+        active = false
+      }
+    }
+  }, [activeReportSection, activeAdjustmentsSubtab, canAccessReconciliationSubtab, currentUserId])
+
+  const handleOpenReconciliation = useCallback(
+    (opts?: { searchQuery?: string; selectedKeys?: string[] }) => {
+      setInternalReconciliationContext({
+        searchQuery: opts?.searchQuery,
+        selectedKeys: opts?.selectedKeys,
+        nonce: Date.now()
+      })
+      setActiveReportSection('adjustments')
+      setActiveAdjustmentsSubtab('reconciliation')
+    },
+    []
+  )
 
   // Dynamically derive available activity categories from standard categories + activities prop
   const availableCategories = useMemo(() => {
@@ -479,9 +599,7 @@ export const ReportingWorkspace: React.FC<ReportingWorkspaceProps> = ({
         canAccessGatheringPlace ||
         canAccessIndividualAnalytics ||
         isUnitLeader ||
-        canInitiateAttendanceAdjustment ||
-        canApproveAttendanceAdjustment ||
-        canInitiateAttendanceCorrection) && (
+        canAccessAdjustmentsSection) && (
         <div className="flex border-b border-slate-800 no-print space-x-2 pb-1 overflow-x-auto">
           <button
             type="button"
@@ -524,13 +642,19 @@ export const ReportingWorkspace: React.FC<ReportingWorkspaceProps> = ({
               <span>Individual Participation Analytics</span>
             </button>
           )}
-          {(canInitiateAttendanceAdjustment ||
-            canApproveAttendanceAdjustment ||
-            canInitiateAttendanceCorrection ||
-            isStakeLeader) && (
+          {canAccessAdjustmentsSection && (
             <button
               type="button"
-              onClick={() => setActiveReportSection('adjustments')}
+              onClick={() => {
+                setActiveReportSection('adjustments')
+                if (
+                  (activeAdjustmentsSubtab === 'adjustments' && !canAccessAdjustmentsSubtab) ||
+                  (activeAdjustmentsSubtab === 'corrections' && !canAccessCorrectionsSubtab) ||
+                  (activeAdjustmentsSubtab === 'reconciliation' && !canAccessReconciliationSubtab)
+                ) {
+                  setActiveAdjustmentsSubtab(resolveDefaultAdjustmentsSubtab())
+                }
+              }}
               className={`px-4 py-2 text-xs font-bold transition rounded-xl flex items-center space-x-2 cursor-pointer whitespace-nowrap ${
                 activeReportSection === 'adjustments'
                   ? 'bg-emerald-600 text-white shadow-md shadow-emerald-950'
@@ -552,7 +676,7 @@ export const ReportingWorkspace: React.FC<ReportingWorkspaceProps> = ({
               activities={activities}
               sessions={_sessions}
               members={members}
-              onNavigateToReconciliation={onNavigateToReconciliation}
+              onNavigateToReconciliation={handleOpenReconciliation}
             />
           ) : (
             <div className="p-8 text-center text-red-400 text-xs">
@@ -563,23 +687,125 @@ export const ReportingWorkspace: React.FC<ReportingWorkspaceProps> = ({
           )}
         </div>
       ) : activeReportSection === 'adjustments' ? (
-        <div>
-          {canInitiateAttendanceAdjustment ||
-          canApproveAttendanceAdjustment ||
-          canInitiateAttendanceCorrection ||
-          isStakeLeader ? (
-            <GatheringPlaceMonthlyReportWorkspace
-              units={units}
-              activities={activities}
-              sessions={_sessions}
-              members={members}
-              usersList={usersList}
-              initialTab="adjustments"
-              onNavigateToReconciliation={onNavigateToReconciliation}
-            />
+        <div className="space-y-5">
+          {canAccessAdjustmentsSection ? (
+            <>
+              {/* Internal Sub-Navigation within Attendance Adjustments & Corrections */}
+              <div
+                role="tablist"
+                aria-label="Attendance Adjustments, Corrections and Duplicate Reconciliation"
+                className="flex flex-wrap gap-2 bg-slate-900/80 border border-slate-800 rounded-2xl p-2 no-print"
+              >
+                {canAccessAdjustmentsSubtab && (
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={activeAdjustmentsSubtab === 'adjustments'}
+                    onClick={() => setActiveAdjustmentsSubtab('adjustments')}
+                    className={`px-3.5 py-2 text-xs font-bold rounded-xl transition flex items-center gap-1.5 cursor-pointer ${
+                      activeAdjustmentsSubtab === 'adjustments'
+                        ? 'bg-indigo-600 text-white shadow-sm'
+                        : 'bg-slate-950/60 text-slate-300 hover:text-white hover:bg-slate-800 border border-slate-800'
+                    }`}
+                  >
+                    <Zap className="w-3.5 h-3.5" />
+                    <span>Attendance Adjustments</span>
+                  </button>
+                )}
+                {canAccessCorrectionsSubtab && (
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={activeAdjustmentsSubtab === 'corrections'}
+                    onClick={() => setActiveAdjustmentsSubtab('corrections')}
+                    className={`px-3.5 py-2 text-xs font-bold rounded-xl transition flex items-center gap-1.5 cursor-pointer ${
+                      activeAdjustmentsSubtab === 'corrections'
+                        ? 'bg-emerald-600 text-white shadow-sm'
+                        : 'bg-slate-950/60 text-slate-300 hover:text-white hover:bg-slate-800 border border-slate-800'
+                    }`}
+                  >
+                    <UserCheck className="w-3.5 h-3.5" />
+                    <span>Attendance Corrections</span>
+                  </button>
+                )}
+                {canAccessReconciliationSubtab && (
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={activeAdjustmentsSubtab === 'reconciliation'}
+                    onClick={() => setActiveAdjustmentsSubtab('reconciliation')}
+                    className={`px-3.5 py-2 text-xs font-bold rounded-xl transition flex items-center gap-1.5 cursor-pointer ${
+                      activeAdjustmentsSubtab === 'reconciliation'
+                        ? 'bg-emerald-600 text-white shadow-sm'
+                        : 'bg-slate-950/60 text-slate-300 hover:text-white hover:bg-slate-800 border border-slate-800'
+                    }`}
+                  >
+                    <GitCompare className="w-3.5 h-3.5" />
+                    <span>Duplicate Reconciliation</span>
+                  </button>
+                )}
+              </div>
+
+              {activeAdjustmentsSubtab === 'reconciliation' ? (
+                canAccessReconciliationSubtab && user ? (
+                  <ParticipantReconciliationWorkspace
+                    caller={user}
+                    units={units}
+                    canIdentifyDuplicateParticipants={canIdentifyDuplicateParticipants}
+                    canMergeDuplicateParticipants={canMergeDuplicateParticipants}
+                    canReverseParticipantMerge={canReverseParticipantMerge}
+                    unitScopeIds={duplicateReconciliationUnitFilter}
+                    canViewVerifiedContact={isStakeLeader}
+                    reports={gpReportsForReconciliation}
+                    initialSearchQuery={internalReconciliationContext.searchQuery}
+                    initialSelectedKeys={internalReconciliationContext.selectedKeys}
+                    launchKey={internalReconciliationContext.nonce}
+                    onMergeCompleted={onReconciliationCompleted}
+                  />
+                ) : (
+                  <div className="p-8 text-center text-red-400 text-xs bg-slate-900 border border-slate-800 rounded-2xl">
+                    Access Restricted. Duplicate Reconciliation requires authorized leadership or unit permissions.
+                  </div>
+                )
+              ) : activeAdjustmentsSubtab === 'corrections' ? (
+                canAccessCorrectionsSubtab ? (
+                  <GatheringPlaceMonthlyReportWorkspace
+                    units={units}
+                    activities={activities}
+                    sessions={_sessions}
+                    members={members}
+                    usersList={usersList}
+                    initialTab="adjustments"
+                    adjustmentsViewMode="corrections_only"
+                    hideTopHeaderBar
+                    onNavigateToReconciliation={handleOpenReconciliation}
+                  />
+                ) : (
+                  <div className="p-8 text-center text-red-400 text-xs bg-slate-900 border border-slate-800 rounded-2xl">
+                    Access Restricted. Attendance Corrections require authorized leadership or clerk permissions.
+                  </div>
+                )
+              ) : canAccessAdjustmentsSubtab ? (
+                <GatheringPlaceMonthlyReportWorkspace
+                  units={units}
+                  activities={activities}
+                  sessions={_sessions}
+                  members={members}
+                  usersList={usersList}
+                  initialTab="adjustments"
+                  adjustmentsViewMode="adjustments_only"
+                  hideTopHeaderBar
+                  onNavigateToReconciliation={handleOpenReconciliation}
+                />
+              ) : (
+                <div className="p-8 text-center text-red-400 text-xs bg-slate-900 border border-slate-800 rounded-2xl">
+                  Access Restricted. Attendance Adjustments require authorized leadership or clerk permissions.
+                </div>
+              )}
+            </>
           ) : (
-            <div className="p-8 text-center text-red-400 text-xs">
-              Access Restricted. Attendance Adjustments and Corrections require authorized leadership or clerk permissions.
+            <div className="p-8 text-center text-red-400 text-xs bg-slate-900 border border-slate-800 rounded-2xl">
+              Access Restricted. Attendance Adjustments, Corrections, and Duplicate Reconciliation require authorized leadership or unit permissions.
             </div>
           )}
         </div>
@@ -593,7 +819,7 @@ export const ReportingWorkspace: React.FC<ReportingWorkspaceProps> = ({
               members={members}
               usersList={usersList}
               initialTab="workspace"
-              onNavigateToReconciliation={onNavigateToReconciliation}
+              onNavigateToReconciliation={handleOpenReconciliation}
             />
           ) : isUnitLeader ? (
             <UnitLeaderGatheringPlaceReportsView units={units} />

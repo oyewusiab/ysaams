@@ -72,6 +72,8 @@ interface GatheringPlaceMonthlyReportWorkspaceProps {
   members?: MemberRecord[]
   usersList?: UserProfile[]
   initialTab?: 'workspace' | 'history' | 'adjustments'
+  adjustmentsViewMode?: 'both' | 'adjustments_only' | 'corrections_only'
+  hideTopHeaderBar?: boolean
   onNavigateToReconciliation?: (opts?: { searchQuery?: string; selectedKeys?: string[] }) => void
 }
 
@@ -101,6 +103,8 @@ export const GatheringPlaceMonthlyReportWorkspace: React.FC<
   members = [],
   usersList = [],
   initialTab = 'workspace',
+  adjustmentsViewMode = 'both',
+  hideTopHeaderBar = false,
   onNavigateToReconciliation
 }) => {
   const {
@@ -982,6 +986,7 @@ export const GatheringPlaceMonthlyReportWorkspace: React.FC<
       )}
 
       {/* Top Header & Section Switcher */}
+      {!hideTopHeaderBar && (
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 bg-slate-900 border border-slate-800 rounded-2xl p-5 shadow-lg">
         <div>
           <div className="flex items-center space-x-2">
@@ -1048,6 +1053,7 @@ export const GatheringPlaceMonthlyReportWorkspace: React.FC<
           )}
         </div>
       </div>
+      )}
 
       {feedbackMessage && (
         <div
@@ -2293,7 +2299,8 @@ export const GatheringPlaceMonthlyReportWorkspace: React.FC<
       {/* Main Tab 3: Attendance Adjustments & Corrections */}
       {activeTab === 'adjustments' && (
         <div className="space-y-6">
-          {(canInitiateAttendanceAdjustment || canApproveAttendanceAdjustment || isStakeLeader) && (
+          {adjustmentsViewMode !== 'corrections_only' &&
+            (canInitiateAttendanceAdjustment || canApproveAttendanceAdjustment || isStakeLeader) && (
             <>
           {/* Header Bar */}
           <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 shadow-xl flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
@@ -2528,7 +2535,7 @@ export const GatheringPlaceMonthlyReportWorkspace: React.FC<
           )}
 
           {/* Consent-Based Attendance Corrections & Admin Overrides */}
-          {canInitiateAttendanceCorrection && (
+          {adjustmentsViewMode !== 'adjustments_only' && canInitiateAttendanceCorrection && (
             <div className="space-y-6 pt-2">
               <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 shadow-xl flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
                 <div>

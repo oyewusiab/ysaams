@@ -230,12 +230,27 @@ export interface AuditLogEntry {
   createdAt: string
 }
 
+export type ReportSectionId =
+  | 'standard'
+  | 'gathering_place'
+  | 'individual_analytics'
+  | 'adjustments'
+
+export type AdjustmentsSubtabId = 'adjustments' | 'corrections' | 'reconciliation'
+
+export interface ReportsLaunchRequest {
+  section?: ReportSectionId
+  adjustmentsSubtab?: AdjustmentsSubtabId
+  searchQuery?: string
+  selectedKeys?: string[]
+  nonce: number
+}
+
 export type LeadershipRoute =
   | 'dashboard'
   | 'activities'
   | 'attendance'
   | 'members'
-  | 'reconciliation'
   | 'reports'
   | 'units'
   | 'users'

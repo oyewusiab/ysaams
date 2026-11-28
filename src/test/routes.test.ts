@@ -1,10 +1,12 @@
 import { describe, it, expect } from 'vitest'
 import {
   isLeadershipPath,
+  isLegacyReconciliationPath,
   isConsentPath,
   extractConsentToken,
   resolveInitialRoutePath,
   resolveLeadershipSubpath,
+  resolveReportsLaunchOptions,
   extractSessionCode
 } from '../App'
 
@@ -44,10 +46,38 @@ describe('Route Architecture & Separation', () => {
     expect(resolveLeadershipSubpath('/la/settings')).toBe('settings')
     expect(resolveLeadershipSubpath('/la/audit-logs')).toBe('audit-logs')
 
-    // Phase 1 Route Aliases
+    // Phase 1 Route Aliases & Legacy Redirects
     expect(resolveLeadershipSubpath('/la/sessions')).toBe('activities')
     expect(resolveLeadershipSubpath('/la/audit')).toBe('audit-logs')
     expect(resolveLeadershipSubpath('/la/admin')).toBe('users')
+    expect(resolveLeadershipSubpath('/la/reconciliation')).toBe('reports')
+    expect(resolveLeadershipSubpath('/la/reconciliation/')).toBe('reports')
+    expect(resolveLeadershipSubpath('/la/duplicates')).toBe('reports')
+    expect(resolveLeadershipSubpath('/la/duplicates/')).toBe('reports')
+
+    expect(isLegacyReconciliationPath('/la/reconciliation')).toBe(true)
+    expect(isLegacyReconciliationPath('/la/duplicates/')).toBe(true)
+    expect(isLegacyReconciliationPath('/la/reports')).toBe(false)
+
+    expect(resolveReportsLaunchOptions('/la/reconciliation')).toEqual({
+      section: 'adjustments',
+      adjustmentsSubtab: 'reconciliation',
+      nonce: 1
+    })
+    expect(resolveReportsLaunchOptions('/la/duplicates', '?q=Adebayo')).toEqual({
+      section: 'adjustments',
+      adjustmentsSubtab: 'reconciliation',
+      searchQuery: 'Adebayo',
+      nonce: 1
+    })
+    expect(
+      resolveReportsLaunchOptions('/la/reports', '?section=adjustments&subtab=reconciliation')
+    ).toEqual({
+      section: 'adjustments',
+      adjustmentsSubtab: 'reconciliation',
+      nonce: 1
+    })
+    expect(resolveReportsLaunchOptions('/la/reports')).toBeNull()
 
     // Unknown routes return not-found (does NOT silently show dashboard)
     expect(resolveLeadershipSubpath('/la/unknown-route')).toBe('not-found')

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react'
+import React, { useState, useEffect, useMemo, useRef } from 'react'
 import {
   Lock,
   ArrowRight,
@@ -22,6 +22,7 @@ import {
 import { useAuth } from '../../context/AuthContext'
 import {
   LeadershipRoute,
+  ReportsLaunchRequest,
   StakeUnit,
   UserProfile,
   MemberRecord,
@@ -48,12 +49,10 @@ import {
 } from '../../services/activityService'
 import { attendanceService } from '../../services/attendanceService'
 import { reportService } from '../../services/reportService'
-import { gatheringPlaceReportService } from '../../services/gatheringPlaceReportService'
 import { ReportingWorkspace } from '../reporting/ReportingWorkspace'
 import { LiveActiveSessionView } from '../reporting/LiveActiveSessionView'
 import { DataRetentionPanel } from '../reporting/DataRetentionPanel'
 import { GatheringPlaceLeadershipView } from '../gatheringPlace/GatheringPlaceLeadershipView'
-import { ParticipantReconciliationWorkspace } from '../reconciliation/ParticipantReconciliationWorkspace'
 import {
   getRolePermittedNavItems,
   isLeadershipRoutePermitted,
@@ -80,11 +79,13 @@ export type { RoleNavAccess }
 interface LeadershipPortalViewProps {
   currentSubpath: LeadershipRoute
   onNavigateSubpath: (subpath: LeadershipRoute) => void
+  initialReportsLaunch?: ReportsLaunchRequest | null
 }
 
 export const LeadershipPortalView: React.FC<LeadershipPortalViewProps> = ({
   currentSubpath,
-  onNavigateSubpath
+  onNavigateSubpath,
+  initialReportsLaunch = null
 }) => {
   const {
     isAuthenticated,
@@ -97,9 +98,6 @@ export const LeadershipPortalView: React.FC<LeadershipPortalViewProps> = ({
     canRecordManualAttendance,
     canAccessGatheringPlace,
     canIdentifyDuplicateParticipants,
-    canMergeDuplicateParticipants,
-    canReverseParticipantMerge,
-    duplicateReconciliationUnitFilter,
     manageableUnitIds,
     reportUnitFilter,
     isPasswordRecovery,
@@ -111,14 +109,36 @@ export const LeadershipPortalView: React.FC<LeadershipPortalViewProps> = ({
     clearAuthCallbackFeedback
   } = useAuth()
 
-  const [reconciliationLaunchContext, setReconciliationLaunchContext] = useState<{
-    searchQuery?: string
-    selectedKeys?: string[]
-  }>({})
+  const [reportsLaunchState, setReportsLaunchState] = useState<ReportsLaunchRequest | null>(
+    initialReportsLaunch
+  )
+  const lastInitialLaunchNonceRef = useRef<number | undefined>(initialReportsLaunch?.nonce)
+
+  useEffect(() => {
+    if (
+      initialReportsLaunch &&
+      initialReportsLaunch.nonce !== lastInitialLaunchNonceRef.current
+    ) {
+      lastInitialLaunchNonceRef.current = initialReportsLaunch.nonce
+      setReportsLaunchState(initialReportsLaunch)
+    }
+  }, [initialReportsLaunch])
+
+  useEffect(() => {
+    if (currentSubpath !== 'reports' && !initialReportsLaunch) {
+      setReportsLaunchState(null)
+    }
+  }, [currentSubpath, initialReportsLaunch])
 
   const openReconciliation = (opts?: { searchQuery?: string; selectedKeys?: string[] }) => {
-    setReconciliationLaunchContext(opts || {})
-    onNavigateSubpath('reconciliation')
+    setReportsLaunchState({
+      section: 'adjustments',
+      adjustmentsSubtab: 'reconciliation',
+      searchQuery: opts?.searchQuery,
+      selectedKeys: opts?.selectedKeys,
+      nonce: Date.now()
+    })
+    onNavigateSubpath('reports')
   }
 
   // Sign In & Recovery State
@@ -279,7 +299,6 @@ export const LeadershipPortalView: React.FC<LeadershipPortalViewProps> = ({
   const [memberSearchQuery, setMemberSearchQuery] = useState('')
   const [memberUnitFilter, setMemberUnitFilter] = useState('all')
   const [memberStatusFilter, setMemberStatusFilter] = useState<'all' | 'active' | 'archived' | 'merged'>('active')
-  const [gpReportsForReconciliation, setGpReportsForReconciliation] = useState<any[]>([])
 
   const unitFilter: string[] | null = reportUnitFilter
 
@@ -306,15 +325,6 @@ export const LeadershipPortalView: React.FC<LeadershipPortalViewProps> = ({
         setMembers(mList)
         if (!isStakeLeader && manageableUnitIds.length === 1 && !newMemberUnitId) {
           setNewMemberUnitId(manageableUnitIds[0])
-        }
-      } else if (currentSubpath === 'reconciliation') {
-        if (canIdentifyDuplicateParticipants) {
-          const [uList, rList] = await Promise.all([
-            adminService.listUnits(),
-            user ? gatheringPlaceReportService.listReports(user).catch(() => []) : Promise.resolve([])
-          ])
-          setUnits(uList)
-          setGpReportsForReconciliation(rList)
         }
       } else if (currentSubpath === 'activities') {
         const [uList, aList, sList] = await Promise.all([
@@ -3561,23 +3571,6 @@ export const LeadershipPortalView: React.FC<LeadershipPortalViewProps> = ({
           </div>
         )}
 
-        {/* 5B. PARTICIPANT DUPLICATE RECONCILIATION WORKSPACE */}
-        {currentSubpath === 'reconciliation' && user && (
-          <ParticipantReconciliationWorkspace
-            caller={user}
-            units={units}
-            canIdentifyDuplicateParticipants={canIdentifyDuplicateParticipants}
-            canMergeDuplicateParticipants={canMergeDuplicateParticipants}
-            canReverseParticipantMerge={canReverseParticipantMerge}
-            unitScopeIds={duplicateReconciliationUnitFilter}
-            canViewVerifiedContact={isStakeLeader}
-            reports={gpReportsForReconciliation}
-            initialSearchQuery={reconciliationLaunchContext.searchQuery}
-            initialSelectedKeys={reconciliationLaunchContext.selectedKeys}
-            onMergeCompleted={loadCurrentSubpathData}
-          />
-        )}
-
         {/* 6. REPORTS & EXPORTS VIEW */}
         {currentSubpath === 'reports' && (
           <ReportingWorkspace
@@ -3586,7 +3579,11 @@ export const LeadershipPortalView: React.FC<LeadershipPortalViewProps> = ({
             sessions={sessions}
             members={members}
             usersList={usersList}
+            initialSection={reportsLaunchState?.section}
+            initialAdjustmentsSubtab={reportsLaunchState?.adjustmentsSubtab}
+            reconciliationLaunchContext={reportsLaunchState || undefined}
             onNavigateToReconciliation={openReconciliation}
+            onReconciliationCompleted={loadCurrentSubpathData}
           />
         )}
 

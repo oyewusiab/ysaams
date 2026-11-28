@@ -1,11 +1,27 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest'
 import { render, screen, fireEvent, waitFor } from '@testing-library/react'
 import { deriveLeadershipAccess } from '../context/AuthContext'
-import { resolveLeadershipSubpath } from '../App'
+import { normalizeAppRoles } from '../services/authService'
+import {
+  isLegacyReconciliationPath,
+  resolveLeadershipSubpath,
+  resolveReportsLaunchOptions
+} from '../App'
 import { getRolePermittedNavItems } from '../components/layout/LeadershipSidebar'
+import { LeadershipPortalView } from '../components/leadership/LeadershipPortalView'
+import { ReportingWorkspace } from '../components/reporting/ReportingWorkspace'
 import { participantDuplicateService } from '../services/participantDuplicateService'
-import { calculateParticipantVisits } from '../services/gatheringPlaceReportService'
+import {
+  calculateParticipantVisits,
+  gatheringPlaceReportService
+} from '../services/gatheringPlaceReportService'
 import { computeIndividualParticipationAnalytics } from '../services/individualAnalyticsService'
+import { adminService } from '../services/adminService'
+import { activityService } from '../services/activityService'
+import { memberService } from '../services/memberService'
+import { reportService } from '../services/reportService'
+import { attendanceAdjustmentService } from '../services/attendanceAdjustmentService'
+import { attendanceCorrectionService } from '../services/attendanceCorrectionService'
 import { ParticipantReconciliationWorkspace } from '../components/reconciliation/ParticipantReconciliationWorkspace'
 import { GatheringPlaceMonthlyReportWorkspace } from '../components/reporting/GatheringPlaceMonthlyReportWorkspace'
 import * as AuthModule from '../context/AuthContext'
@@ -96,12 +112,19 @@ describe('Feature Two — Participant Duplicate Identification, Comparison & Rec
     vi.restoreAllMocks()
   })
 
-  it('enforces Section 3.6 permission matrix across all 8 roles & delegated permissions', () => {
+  it('normalizes canonical roles and enforces Section 3.6 permission matrix across all 8 roles & delegated permissions', () => {
+    expect(
+      normalizeAppRoles(['SYSTEM_ADMIN', ' stake_presidency ', 'INVALID_LABEL', 'Administrator'])
+    ).toEqual(['system_admin', 'stake_presidency'])
+
     const obantokoAssign = [
       { id: 'ua-1', userId: 'u-1', unitId: OBANTOKO.id, assignedRole: 'ysa_leader' as const, createdAt: '' }
     ]
     const bishopAssign = [
       { id: 'ua-2', userId: 'u-2', unitId: OBANTOKO.id, assignedRole: 'bishop' as const, createdAt: '' }
+    ]
+    const wardClerkAssign = [
+      { id: 'ua-3', userId: 'u-3', unitId: OBANTOKO.id, assignedRole: 'ward_clerk' as const, createdAt: '' }
     ]
 
     expect(deriveLeadershipAccess(['system_admin'])).toMatchObject({
@@ -130,19 +153,36 @@ describe('Feature Two — Participant Duplicate Identification, Comparison & Rec
       canReverseParticipantMerge: false
     })
 
+    // Unassigned non-stake-wide ysa_leader fails closed
+    expect(deriveLeadershipAccess(['ysa_leader'], [], false, false, true)).toMatchObject({
+      canIdentifyDuplicateParticipants: false,
+      canMergeDuplicateParticipants: false
+    })
+
     expect(deriveLeadershipAccess(['stake_clerk'], [], false, false, false)).toMatchObject({
       canIdentifyDuplicateParticipants: true,
-      canMergeDuplicateParticipants: false
+      canMergeDuplicateParticipants: false,
+      canReverseParticipantMerge: false,
+      duplicateReconciliationUnitFilter: null
     })
 
     expect(deriveLeadershipAccess(['stake_clerk'], [], false, false, true)).toMatchObject({
       canIdentifyDuplicateParticipants: true,
-      canMergeDuplicateParticipants: true
+      canMergeDuplicateParticipants: true,
+      canReverseParticipantMerge: false
     })
 
-    expect(deriveLeadershipAccess(['bishop'], bishopAssign)).toMatchObject({
+    expect(deriveLeadershipAccess(['bishop'], bishopAssign, false, false, true)).toMatchObject({
       canIdentifyDuplicateParticipants: true,
       canMergeDuplicateParticipants: false,
+      canReverseParticipantMerge: false,
+      duplicateReconciliationUnitFilter: [OBANTOKO.id]
+    })
+
+    expect(deriveLeadershipAccess(['ward_clerk'], wardClerkAssign, false, false, true)).toMatchObject({
+      canIdentifyDuplicateParticipants: true,
+      canMergeDuplicateParticipants: false,
+      canReverseParticipantMerge: false,
       duplicateReconciliationUnitFilter: [OBANTOKO.id]
     })
 
@@ -398,26 +438,31 @@ describe('Feature Two — Participant Duplicate Identification, Comparison & Rec
     ])
   })
 
-  it('registers /la/reconciliation routes and supports manual 3-record comparison without system suggestions', async () => {
-    expect(resolveLeadershipSubpath('/la/reconciliation')).toBe('reconciliation')
-    expect(resolveLeadershipSubpath('/la/duplicates')).toBe('reconciliation')
+  it('removes Duplicate Reconciliation from standalone sidebar, preserves legacy redirects, and supports manual 3-record comparison', async () => {
+    expect(resolveLeadershipSubpath('/la/reconciliation')).toBe('reports')
+    expect(resolveLeadershipSubpath('/la/duplicates')).toBe('reports')
+    expect(isLegacyReconciliationPath('/la/reconciliation')).toBe(true)
+    expect(isLegacyReconciliationPath('/la/duplicates')).toBe(true)
+    expect(resolveReportsLaunchOptions('/la/reconciliation')).toMatchObject({
+      section: 'adjustments',
+      adjustmentsSubtab: 'reconciliation'
+    })
+    expect(resolveReportsLaunchOptions('/la/duplicates')).toMatchObject({
+      section: 'adjustments',
+      adjustmentsSubtab: 'reconciliation'
+    })
 
-    expect(
-      getRolePermittedNavItems({
-        isStakeLeader: false,
-        canRecordManualAttendance: false,
-        canAccessGatheringPlace: false
-      }).map((i) => i.id)
-    ).not.toContain('reconciliation')
-
-    expect(
-      getRolePermittedNavItems({
-        isStakeLeader: false,
-        canRecordManualAttendance: false,
-        canAccessGatheringPlace: false,
-        canIdentifyDuplicateParticipants: true
-      }).map((i) => i.id)
-    ).toContain('reconciliation')
+    for (const access of [
+      { isStakeLeader: true, canRecordManualAttendance: true, canAccessGatheringPlace: true },
+      { isStakeLeader: false, canRecordManualAttendance: true, canAccessGatheringPlace: true },
+      { isStakeLeader: false, canRecordManualAttendance: false, canAccessGatheringPlace: true },
+      { isStakeLeader: false, canRecordManualAttendance: false, canAccessGatheringPlace: false }
+    ]) {
+      const navItems = getRolePermittedNavItems(access)
+      expect(navItems.map((i) => i.id)).toContain('reports')
+      expect(navItems.map((i) => i.id)).not.toContain('reconciliation')
+      expect(navItems.some((i) => /Duplicate Reconciliation/i.test(i.label))).toBe(false)
+    }
 
     const mA = {
       key: 'member:m1',
@@ -445,7 +490,7 @@ describe('Feature Two — Participant Duplicate Identification, Comparison & Rec
 
     const adminUser: UserProfile = {
       id: 'admin-1',
-      fullName: 'System Admin',
+      fullName: 'Adebayo Oyewusi',
       email: 'admin@ysa.org',
       roles: ['system_admin'],
       accountStatus: 'active',
@@ -483,6 +528,217 @@ describe('Feature Two — Participant Duplicate Identification, Comparison & Rec
       ).toBeInTheDocument()
       expect(screen.getAllByText(/^User Submitted$/i).length).toBeGreaterThanOrEqual(1)
     })
+  })
+
+  it('allows System Administrator (without unit assignments) to open Duplicate Reconciliation inside Reports & Export and switch all 3 sub-tabs', async () => {
+    const adminUser: UserProfile = {
+      id: 'sysadmin-1',
+      fullName: 'Adebayo Oyewusi',
+      email: 'oyewusi@ysa.org',
+      roles: ['system_admin'],
+      unitAssignments: [],
+      unitId: null,
+      accountStatus: 'active',
+      createdAt: ''
+    }
+
+    const derived = deriveLeadershipAccess(adminUser.roles, [], false, false, false)
+
+    vi.spyOn(AuthModule, 'useAuth').mockReturnValue({
+      user: adminUser,
+      roles: adminUser.roles,
+      isAuthenticated: true,
+      isLoading: false,
+      isPasswordRecovery: false,
+      recoveryEmail: null,
+      authCallbackError: null,
+      authCallbackNotice: null,
+      completePasswordRecovery: vi.fn(),
+      cancelPasswordRecovery: vi.fn(),
+      clearAuthCallbackFeedback: vi.fn(),
+      hasRole: (r: string) => r === 'system_admin',
+      signOut: vi.fn(),
+      ...derived
+    } as any)
+
+    vi.spyOn(adminService, 'listUnits').mockResolvedValue([OBANTOKO, CAMP])
+    vi.spyOn(memberService, 'listMembers').mockResolvedValue([])
+    vi.spyOn(activityService, 'listActivities').mockResolvedValue(ACTIVITIES)
+    vi.spyOn(activityService, 'listSessions').mockResolvedValue(SESSIONS)
+    vi.spyOn(adminService, 'listUsers').mockResolvedValue([adminUser])
+    vi.spyOn(reportService, 'getComprehensiveReport').mockResolvedValue({
+      records: [],
+      metrics: {
+        totalRecords: 0,
+        uniqueAttendees: 0,
+        membersCount: 0,
+        visitorsCount: 0,
+        sessionsCount: 0,
+        unitsRepresented: 0
+      },
+      charts: {
+        byUnit: [],
+        byActivity: [],
+        byMonth: [],
+        classBreakdown: []
+      }
+    } as any)
+    vi.spyOn(attendanceAdjustmentService, 'listAdjustments').mockResolvedValue([])
+    vi.spyOn(attendanceCorrectionService, 'listCorrections').mockResolvedValue([])
+    vi.spyOn(gatheringPlaceReportService, 'listSignatures').mockResolvedValue([])
+    vi.spyOn(gatheringPlaceReportService, 'listReports').mockResolvedValue([])
+    vi.spyOn(gatheringPlaceReportService, 'fetchMonthAttendanceData').mockResolvedValue({
+      sessions: SESSIONS,
+      attendanceRecords: [],
+      sessionVisitors: []
+    })
+    vi.spyOn(participantDuplicateService, 'fetchReconciliationDataset').mockResolvedValue([])
+    vi.spyOn(participantDuplicateService, 'listDuplicateCases').mockResolvedValue([])
+    vi.spyOn(participantDuplicateService, 'listMergeEvents').mockResolvedValue([])
+
+    render(
+      <LeadershipPortalView
+        currentSubpath="reports"
+        onNavigateSubpath={vi.fn()}
+        initialReportsLaunch={{
+          section: 'adjustments',
+          adjustmentsSubtab: 'reconciliation',
+          nonce: 101
+        }}
+      />
+    )
+
+    expect(screen.queryByText(/Access Restricted/i)).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Standard Attendance Registers/i })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Gathering Place Monthly Report/i })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Individual Participation Analytics/i })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Attendance Adjustments & Corrections/i })).toBeInTheDocument()
+
+    expect(screen.getByRole('tab', { name: /^Attendance Adjustments$/i })).toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: /^Attendance Corrections$/i })).toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: /^Duplicate Reconciliation$/i })).toBeInTheDocument()
+
+    expect(
+      await screen.findByText(/Participant Duplicate Identification & Reconciliation/i)
+    ).toBeInTheDocument()
+    expect(
+      screen.getByText(/Authorized: Identify, Compare & Execute Merge/i)
+    ).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('tab', { name: /^Attendance Adjustments$/i }))
+    expect(await screen.findByText(/Audited Attendance Adjustments/i)).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('tab', { name: /^Attendance Corrections$/i }))
+    expect(
+      await screen.findByText(/Consent-Based Attendance Corrections & Admin Overrides/i)
+    ).toBeInTheDocument()
+  })
+
+  it('scopes unit leaders to Duplicate Reconciliation inside Attendance Adjustments & Corrections and rejects unassigned unauthorized users', async () => {
+    const bishopAssign = [
+      { id: 'ua-2', userId: 'bishop-1', unitId: OBANTOKO.id, assignedRole: 'bishop' as const, createdAt: '' }
+    ]
+    const bishopUser: UserProfile = {
+      id: 'bishop-1',
+      fullName: 'Bishop Obantoko',
+      email: 'bishop@ysa.org',
+      roles: ['bishop'],
+      unitAssignments: bishopAssign,
+      unitId: OBANTOKO.id,
+      accountStatus: 'active',
+      createdAt: ''
+    }
+    const bishopAccess = deriveLeadershipAccess(bishopUser.roles, bishopAssign)
+
+    vi.spyOn(AuthModule, 'useAuth').mockReturnValue({
+      user: bishopUser,
+      roles: bishopUser.roles,
+      isAuthenticated: true,
+      isLoading: false,
+      hasRole: (r: string) => r === 'bishop',
+      signOut: vi.fn(),
+      ...bishopAccess
+    } as any)
+
+    vi.spyOn(reportService, 'getComprehensiveReport').mockResolvedValue({
+      records: [],
+      metrics: {
+        totalRecords: 0,
+        uniqueAttendees: 0,
+        membersCount: 0,
+        visitorsCount: 0,
+        sessionsCount: 0,
+        unitsRepresented: 0
+      },
+      charts: { byUnit: [], byActivity: [], byMonth: [] }
+    } as any)
+    vi.spyOn(gatheringPlaceReportService, 'listReports').mockResolvedValue([])
+    const fetchDatasetSpy = vi
+      .spyOn(participantDuplicateService, 'fetchReconciliationDataset')
+      .mockResolvedValue([])
+    vi.spyOn(participantDuplicateService, 'listDuplicateCases').mockResolvedValue([])
+    vi.spyOn(participantDuplicateService, 'listMergeEvents').mockResolvedValue([])
+
+    const { unmount } = render(
+      <ReportingWorkspace
+        units={[OBANTOKO, CAMP]}
+        activities={ACTIVITIES}
+        sessions={SESSIONS}
+        members={[]}
+        initialSection="adjustments"
+        initialAdjustmentsSubtab="reconciliation"
+      />
+    )
+
+    expect(screen.getByRole('button', { name: /Attendance Adjustments & Corrections/i })).toBeInTheDocument()
+    expect(screen.queryByRole('tab', { name: /^Attendance Adjustments$/i })).not.toBeInTheDocument()
+    expect(screen.queryByRole('tab', { name: /^Attendance Corrections$/i })).not.toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: /^Duplicate Reconciliation$/i })).toBeInTheDocument()
+    expect(
+      await screen.findByText(/Scope: Identify & Flag Only \(Merge Gated\)/i)
+    ).toBeInTheDocument()
+    expect(fetchDatasetSpy).toHaveBeenCalledWith(
+      expect.objectContaining({ unitScopeIds: [OBANTOKO.id] })
+    )
+    unmount()
+
+    // Unassigned non-stake-wide YSA leader must be rejected by both section guard and workspace guard
+    const unassignedYsa: UserProfile = {
+      id: 'ysa-unassigned',
+      fullName: 'Unassigned YSA Leader',
+      email: 'ysa@ysa.org',
+      roles: ['ysa_leader'],
+      unitAssignments: [],
+      accountStatus: 'active',
+      createdAt: ''
+    }
+    const unassignedAccess = deriveLeadershipAccess(unassignedYsa.roles, [], false, false, false)
+
+    vi.spyOn(AuthModule, 'useAuth').mockReturnValue({
+      user: unassignedYsa,
+      roles: unassignedYsa.roles,
+      isAuthenticated: true,
+      isLoading: false,
+      hasRole: (r: string) => r === 'ysa_leader',
+      signOut: vi.fn(),
+      ...unassignedAccess
+    } as any)
+
+    render(
+      <ReportingWorkspace
+        units={[OBANTOKO, CAMP]}
+        activities={ACTIVITIES}
+        sessions={SESSIONS}
+        members={[]}
+        initialSection="adjustments"
+        initialAdjustmentsSubtab="reconciliation"
+      />
+    )
+
+    expect(screen.getByText(/Access Restricted\./i)).toBeInTheDocument()
+    expect(
+      screen.queryByText(/Participant Duplicate Identification & Reconciliation/i)
+    ).not.toBeInTheDocument()
   })
 
   it('requires explicit pre-flight duplicate acknowledgment in Gathering Place Monthly Report workspace when unresolved candidates exist', async () => {

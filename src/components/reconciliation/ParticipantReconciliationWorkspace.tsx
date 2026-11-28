@@ -37,10 +37,14 @@ interface ParticipantReconciliationWorkspaceProps {
   reports?: GatheringPlaceMonthlyReport[]
   initialSearchQuery?: string
   initialSelectedKeys?: string[]
+  launchKey?: number
   onMergeCompleted?: () => void
 }
 
 type ReconciliationTab = 'suggestions' | 'manual' | 'cases' | 'history'
+
+const EMPTY_KEYS: string[] = []
+const EMPTY_REPORTS: GatheringPlaceMonthlyReport[] = []
 
 export const ParticipantReconciliationWorkspace: React.FC<
   ParticipantReconciliationWorkspaceProps
@@ -52,9 +56,10 @@ export const ParticipantReconciliationWorkspace: React.FC<
   canReverseParticipantMerge,
   unitScopeIds,
   canViewVerifiedContact = false,
-  reports = [],
+  reports = EMPTY_REPORTS,
   initialSearchQuery = '',
-  initialSelectedKeys = [],
+  initialSelectedKeys = EMPTY_KEYS,
+  launchKey,
   onMergeCompleted
 }) => {
   const [activeTab, setActiveTab] = useState<ReconciliationTab>(
@@ -76,6 +81,17 @@ export const ParticipantReconciliationWorkspace: React.FC<
   const [manualUnitFilter, setManualUnitFilter] = useState('all')
   const [manualClassFilter, setManualClassFilter] = useState<'all' | 'member' | 'visitor'>('all')
   const [selectedManualKeys, setSelectedManualKeys] = useState<string[]>(initialSelectedKeys)
+
+  const lastHandledLaunchKeyRef = useRef<number | undefined>(launchKey)
+  useEffect(() => {
+    if (launchKey !== undefined && launchKey !== lastHandledLaunchKeyRef.current) {
+      lastHandledLaunchKeyRef.current = launchKey
+      setSuggestionSearch(initialSearchQuery || '')
+      setManualSearch(initialSearchQuery || '')
+      setSelectedManualKeys(initialSelectedKeys || EMPTY_KEYS)
+      setActiveTab(initialSelectedKeys && initialSelectedKeys.length > 0 ? 'manual' : 'suggestions')
+    }
+  }, [launchKey, initialSearchQuery, initialSelectedKeys])
 
   const [comparisonState, setComparisonState] = useState<{
     isOpen: boolean
@@ -114,6 +130,14 @@ export const ParticipantReconciliationWorkspace: React.FC<
     }
   }, [reversalEventTarget])
 
+  const unitScopeIdsRef = useRef(unitScopeIds)
+  unitScopeIdsRef.current = unitScopeIds
+  const unitsRef = useRef(units)
+  unitsRef.current = units
+
+  const unitScopeKey = unitScopeIds === null ? 'ALL' : unitScopeIds.join(',')
+  const unitsKey = units.map((u) => u.id).join(',')
+
   const loadWorkspaceData = useCallback(async () => {
     if (!canIdentifyDuplicateParticipants) {
       setLoading(false)
@@ -123,9 +147,9 @@ export const ParticipantReconciliationWorkspace: React.FC<
     try {
       const [dataset, caseRows, eventRows] = await Promise.all([
         participantDuplicateService.fetchReconciliationDataset({
-          unitScopeIds,
+          unitScopeIds: unitScopeIdsRef.current,
           canViewVerifiedContact,
-          units
+          units: unitsRef.current
         }),
         participantDuplicateService.listDuplicateCases(),
         participantDuplicateService.listMergeEvents()
@@ -141,7 +165,7 @@ export const ParticipantReconciliationWorkspace: React.FC<
     } finally {
       setLoading(false)
     }
-  }, [canIdentifyDuplicateParticipants, unitScopeIds, canViewVerifiedContact, units])
+  }, [canIdentifyDuplicateParticipants, canViewVerifiedContact, unitScopeKey, unitsKey])
 
   useEffect(() => {
     void loadWorkspaceData()

@@ -10,7 +10,13 @@ import { TerminalView } from './components/public/TerminalView'
 import { LeadershipPortalView } from './components/leadership/LeadershipPortalView'
 import { PublicSurveyView } from './components/gatheringPlace/PublicSurveyView'
 import { ParticipantConsentView } from './components/public/ParticipantConsentView'
-import { LeadershipRoute } from './types/database'
+import {
+  AdjustmentsSubtabId,
+  LeadershipRoute,
+  ReportSectionId,
+  ReportsLaunchRequest
+} from './types/database'
+export type { AdjustmentsSubtabId, ReportSectionId, ReportsLaunchRequest }
 import { attendanceService } from './services/attendanceService'
 import { parseAuthCallbackUrl } from './services/authService'
 
@@ -18,6 +24,71 @@ import { parseAuthCallbackUrl } from './services/authService'
  * Pure route resolution helper functions.
  * Exported for comprehensive unit testing.
  */
+export function isLegacyReconciliationPath(path: string): boolean {
+  const normalized = path.trim().toLowerCase().replace(/\/+$/, '')
+  return (
+    normalized === '/la/reconciliation' ||
+    normalized === '/la/duplicates' ||
+    normalized === '/admin/reconciliation' ||
+    normalized === '/admin/duplicates'
+  )
+}
+
+export function resolveReportsLaunchOptions(
+  path: string,
+  search = '',
+  nonce = 1
+): ReportsLaunchRequest | null {
+  const normalized = path.trim().toLowerCase().replace(/\/+$/, '')
+  const cleanSearch = search.startsWith('?') ? search.slice(1) : search
+  const params = new URLSearchParams(cleanSearch)
+  const rawQuery = params.get('q')?.trim() || undefined
+
+  if (isLegacyReconciliationPath(normalized)) {
+    return {
+      section: 'adjustments',
+      adjustmentsSubtab: 'reconciliation',
+      ...(rawQuery ? { searchQuery: rawQuery } : {}),
+      nonce
+    }
+  }
+
+  if (normalized === '/la/reports' || normalized === '/admin/reports') {
+    const rawSection = params.get('section')?.trim().toLowerCase()
+    const rawSubtab = params.get('subtab')?.trim().toLowerCase()
+
+    const validSections: ReportSectionId[] = [
+      'standard',
+      'gathering_place',
+      'individual_analytics',
+      'adjustments'
+    ]
+    const validSubtabs: AdjustmentsSubtabId[] = [
+      'adjustments',
+      'corrections',
+      'reconciliation'
+    ]
+
+    const section = validSections.includes(rawSection as ReportSectionId)
+      ? (rawSection as ReportSectionId)
+      : undefined
+    const adjustmentsSubtab = validSubtabs.includes(rawSubtab as AdjustmentsSubtabId)
+      ? (rawSubtab as AdjustmentsSubtabId)
+      : undefined
+
+    if (section || adjustmentsSubtab || rawQuery) {
+      return {
+        section: adjustmentsSubtab ? 'adjustments' : section,
+        ...(adjustmentsSubtab ? { adjustmentsSubtab } : {}),
+        ...(rawQuery ? { searchQuery: rawQuery } : {}),
+        nonce
+      }
+    }
+  }
+
+  return null
+}
+
 export function isLeadershipPath(path: string): boolean {
   return (
     path === '/la' ||
@@ -60,11 +131,11 @@ export function resolveLeadershipSubpath(path: string): LeadershipRoute {
     .replace(/^\/admin\/?/, '')
     .replace(/\/$/, '')
 
-  // Supported Route Aliases
+  // Supported Route Aliases & Legacy Redirects
   if (clean === 'sessions') return 'activities'
   if (clean === 'audit') return 'audit-logs'
   if (clean === 'admin') return 'users'
-  if (clean === 'duplicates') return 'reconciliation'
+  if (clean === 'duplicates' || clean === 'reconciliation') return 'reports'
   if (
     clean === 'gathering-place' ||
     clean === 'gathering-place/assessment' ||
@@ -78,7 +149,6 @@ export function resolveLeadershipSubpath(path: string): LeadershipRoute {
     'activities',
     'attendance',
     'members',
-    'reconciliation',
     'reports',
     'units',
     'users',
@@ -129,6 +199,16 @@ export const AppContent: React.FC = () => {
         )
       : '/'
   )
+  const [initialReportsLaunch, setInitialReportsLaunch] =
+    useState<ReportsLaunchRequest | null>(() =>
+      typeof window !== 'undefined'
+        ? resolveReportsLaunchOptions(
+            window.location.pathname,
+            window.location.search,
+            1
+          )
+        : null
+    )
   const [activeTerminalCode, setActiveTerminalCode] = useState<string | null>(() => {
     const meta = attendanceService.getStoredSessionMetadata()
     return meta.token ? 'Active Kiosk' : null
@@ -145,6 +225,13 @@ export const AppContent: React.FC = () => {
   useEffect(() => {
     const handlePopState = () => {
       setCurrentPath(window.location.pathname)
+      setInitialReportsLaunch(
+        resolveReportsLaunchOptions(
+          window.location.pathname,
+          window.location.search,
+          Date.now()
+        )
+      )
     }
     window.addEventListener('popstate', handlePopState)
     return () => window.removeEventListener('popstate', handlePopState)
@@ -159,11 +246,34 @@ export const AppContent: React.FC = () => {
     }
   }, [isPasswordRecovery, authCallbackError, currentPath])
 
-  const navigateTo = (path: string) => {
-    if (typeof window !== 'undefined' && window.location.pathname !== path) {
-      window.history.pushState({}, '', path)
+  // Normalize authenticated legacy /la/reconciliation & /la/duplicates URLs into /la/reports
+  useEffect(() => {
+    if (isAuthenticated && isLegacyReconciliationPath(currentPath)) {
+      const search = typeof window !== 'undefined' ? window.location.search : ''
+      const launch = resolveReportsLaunchOptions(currentPath, search, Date.now())
+      const querySuffix = launch?.searchQuery
+        ? `&q=${encodeURIComponent(launch.searchQuery)}`
+        : ''
+      const targetUrl = `/la/reports?section=adjustments&subtab=reconciliation${querySuffix}`
+      if (typeof window !== 'undefined') {
+        window.history.replaceState({}, '', targetUrl)
+      }
+      setInitialReportsLaunch(launch)
+      setCurrentPath('/la/reports')
     }
-    setCurrentPath(path)
+  }, [isAuthenticated, currentPath])
+
+  const navigateTo = (path: string) => {
+    const [pathname, searchPart] = path.split('?')
+    const nextSearch = searchPart ? `?${searchPart}` : ''
+    if (typeof window !== 'undefined') {
+      const currentFull = `${window.location.pathname}${window.location.search}`
+      if (currentFull !== path) {
+        window.history.pushState({}, '', path)
+      }
+    }
+    setInitialReportsLaunch(resolveReportsLaunchOptions(pathname, nextSearch, Date.now()))
+    setCurrentPath(pathname)
   }
 
   // 1. Leadership Portal Route Resolution
@@ -184,6 +294,7 @@ export const AppContent: React.FC = () => {
               <LeadershipPortalView
                 currentSubpath={subpath}
                 onNavigateSubpath={(newSubpath) => navigateTo(`/la/${newSubpath}`)}
+                initialReportsLaunch={initialReportsLaunch}
               />
             </main>
           </div>
@@ -199,6 +310,7 @@ export const AppContent: React.FC = () => {
           <LeadershipPortalView
             currentSubpath={subpath}
             onNavigateSubpath={(newSubpath) => navigateTo(`/la/${newSubpath}`)}
+            initialReportsLaunch={initialReportsLaunch}
           />
         </main>
       </div>
