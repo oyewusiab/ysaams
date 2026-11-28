@@ -17,7 +17,8 @@ import {
   Sun,
   Moon,
   ExternalLink,
-  Compass
+  Compass,
+  GitCompare
 } from 'lucide-react'
 import { useAuth } from '../../context/AuthContext'
 import { useTheme } from '../../context/ThemeContext'
@@ -27,6 +28,7 @@ export interface RoleNavAccess {
   isStakeLeader: boolean
   canRecordManualAttendance: boolean
   canAccessGatheringPlace?: boolean
+  canIdentifyDuplicateParticipants?: boolean
 }
 
 /**
@@ -67,6 +69,10 @@ export function getRolePermittedNavItems(
     items.push({ id: 'gathering-place', label: 'Gathering Place', icon: Compass })
   }
 
+  if (access.canIdentifyDuplicateParticipants) {
+    items.push({ id: 'reconciliation', label: 'Duplicate Reconciliation', icon: GitCompare })
+  }
+
   // Governance and audit logs are strictly restricted to stake presidency and system admin
   if (access.isStakeLeader) {
     items.push(
@@ -102,7 +108,14 @@ export const LeadershipSidebar: React.FC<LeadershipSidebarProps> = ({
   onNavigateSubpath,
   onNavigateHome
 }) => {
-  const { user, isStakeLeader, canRecordManualAttendance, canAccessGatheringPlace, signOut } = useAuth()
+  const {
+    user,
+    isStakeLeader,
+    canRecordManualAttendance,
+    canAccessGatheringPlace,
+    canIdentifyDuplicateParticipants,
+    signOut
+  } = useAuth()
   const { theme, toggleTheme } = useTheme()
 
   const [isCollapsed, setIsCollapsed] = useState<boolean>(() => {
@@ -142,7 +155,8 @@ export const LeadershipSidebar: React.FC<LeadershipSidebarProps> = ({
   const navItems = getRolePermittedNavItems({
     isStakeLeader,
     canRecordManualAttendance,
-    canAccessGatheringPlace
+    canAccessGatheringPlace,
+    canIdentifyDuplicateParticipants
   })
 
   const roleDisplay = user?.roles?.[0]?.replace(/_/g, ' ') || 'Leader'

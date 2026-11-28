@@ -41,6 +41,7 @@ export interface IndividualSessionAttendanceItem {
   activityId: string
   activityTitle: string
   selectedClass: string | null
+  additionalClasses?: string[] | null
   unitId: string
   unitName: string
   classification: 'member' | 'non_member'
@@ -355,9 +356,18 @@ export function computeIndividualParticipationAnalytics(
         currentSessionMap.get(ar.sessionId) || previousSessionMap.get(ar.sessionId)
       if (!session) return
 
+      const recordClasses = [
+        ar.selectedClass,
+        ...(Array.isArray(ar.additionalClasses) ? ar.additionalClasses : [])
+      ]
+        .filter((cls): cls is string => Boolean(cls && cls.trim()))
+        .map((cls) => cls.trim())
+
       if (classFilterSet) {
-        const clsLower = (ar.selectedClass || '').trim().toLowerCase()
-        if (!clsLower || !classFilterSet.has(clsLower)) return
+        const hasMatchingClass = recordClasses.some((cls) =>
+          classFilterSet.has(cls.toLowerCase())
+        )
+        if (!hasMatchingClass) return
       }
 
       const member = ar.memberId ? memberMap.get(ar.memberId) : undefined
@@ -397,6 +407,7 @@ export function computeIndividualParticipationAnalytics(
             activityId: session.activityId,
             activityTitle: session.activityTitle || session.sessionTitle,
             selectedClass: ar.selectedClass || null,
+            additionalClasses: Array.isArray(ar.additionalClasses) ? ar.additionalClasses : null,
             unitId: effUnitId,
             unitName: unitMap.get(effUnitId) || ar.unitName || bucket.unitName,
             classification: 'member',
@@ -561,13 +572,22 @@ export function computeIndividualParticipationAnalytics(
       })
       .sort((a, b) => b.count - a.count)
 
-    // Class breakdown
+    // Class breakdown (includes preserved multi-class associations without double-counting sessions)
     const clsBuckets = new Map<string, number>()
     sortedRecords.forEach((rec) => {
-      if (rec.selectedClass && rec.selectedClass.trim()) {
-        const cleanCls = rec.selectedClass.trim()
+      const classesForRecord = Array.from(
+        new Set(
+          [
+            rec.selectedClass,
+            ...(Array.isArray(rec.additionalClasses) ? rec.additionalClasses : [])
+          ]
+            .filter((c): c is string => Boolean(c && c.trim()))
+            .map((c) => c.trim())
+        )
+      )
+      classesForRecord.forEach((cleanCls) => {
         clsBuckets.set(cleanCls, (clsBuckets.get(cleanCls) || 0) + 1)
-      }
+      })
     })
     const classBreakdown = Array.from(clsBuckets.entries())
       .map(([className, count]) => ({ className, count }))
@@ -640,10 +660,19 @@ export function computeIndividualParticipationAnalytics(
       ga.participants.add(bucket.participantKey)
       globalActivityMap.set(rec.activityId, ga)
 
-      if (rec.selectedClass && rec.selectedClass.trim()) {
-        const cls = rec.selectedClass.trim()
+      const recordClassesForGlobal = Array.from(
+        new Set(
+          [
+            rec.selectedClass,
+            ...(Array.isArray(rec.additionalClasses) ? rec.additionalClasses : [])
+          ]
+            .filter((c): c is string => Boolean(c && c.trim()))
+            .map((c) => c.trim())
+        )
+      )
+      recordClassesForGlobal.forEach((cls) => {
         globalClassMap.set(cls, (globalClassMap.get(cls) || 0) + 1)
-      }
+      })
     })
 
     profiles.push({
@@ -1013,22 +1042,33 @@ export const individualAnalyticsService = {
     const unitScopeFilter = scope.allowedUnitIds
     let attQuery = supabase
       .from('attendance_records')
-      .select('id, session_id, member_id, recorded_unit_id, selected_class, check_in_time, is_voided')
+      .select('id, session_id, member_id, recorded_unit_id, selected_class, additional_classes, check_in_time, is_voided')
     if (unitScopeFilter && unitScopeFilter.length > 0) {
       attQuery = attQuery.in('recorded_unit_id', unitScopeFilter)
     }
-    const { data: rawAtt } = await attQuery
+    let { data: rawAtt, error: rawAttError } = await attQuery
+    if (rawAttError && rawAttError.message.toLowerCase().includes('additional_classes')) {
+      let fallbackAttQuery = supabase
+        .from('attendance_records')
+        .select('id, session_id, member_id, recorded_unit_id, selected_class, check_in_time, is_voided')
+      if (unitScopeFilter && unitScopeFilter.length > 0) {
+        fallbackAttQuery = fallbackAttQuery.in('recorded_unit_id', unitScopeFilter)
+      }
+      const retryAtt = await fallbackAttQuery
+      rawAtt = retryAtt.data as any
+    }
 
     let visQuery = supabase
       .from('session_visitors')
-      .select('id, session_id, full_name, contact_phone, is_church_member, inviting_unit_id, selected_class, created_at')
+      .select('id, session_id, full_name, contact_phone, is_church_member, inviting_unit_id, selected_class, is_voided, created_at')
     if (unitScopeFilter && unitScopeFilter.length > 0) {
       visQuery = visQuery.in('inviting_unit_id', unitScopeFilter)
     }
     const { data: rawVis } = await visQuery
 
+    const activeUnmergedMembers = fallbackMembers.filter((m) => !m.isMerged)
     const unitMap = new Map(units.map((u) => [u.id, u.unitName]))
-    const memberMap = new Map(fallbackMembers.map((m) => [m.id, m]))
+    const memberMap = new Map(activeUnmergedMembers.map((m) => [m.id, m]))
 
     const mappedAtt: AttendanceRecord[] = (rawAtt || [])
       .filter((r: any) => !r.is_voided)
@@ -1041,6 +1081,7 @@ export const individualAnalyticsService = {
         unitId: r.recorded_unit_id,
         unitName: unitMap.get(r.recorded_unit_id) || 'Unit',
         selectedClass: r.selected_class,
+        additionalClasses: Array.isArray(r.additional_classes) ? r.additional_classes : null,
         checkInTime: r.check_in_time,
         isVoided: Boolean(r.is_voided)
       }))
@@ -1066,8 +1107,8 @@ export const individualAnalyticsService = {
       sessionVisitors: mappedVis,
       members:
         unitScopeFilter !== null
-          ? fallbackMembers.filter((m) => unitScopeFilter.includes(m.homeUnitId))
-          : fallbackMembers,
+          ? activeUnmergedMembers.filter((m) => unitScopeFilter.includes(m.homeUnitId))
+          : activeUnmergedMembers,
       units,
       appliedCorrections: [],
       criteria,

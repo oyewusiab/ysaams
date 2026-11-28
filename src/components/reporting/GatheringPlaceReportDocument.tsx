@@ -12,6 +12,14 @@ interface GatheringPlaceReportDocumentProps {
   isPrintOnly?: boolean
 }
 
+export const GATHERING_PLACE_TABLE_COLUMN_WIDTHS = {
+  sn: '6.25%',
+  memberName: '31.25%',
+  wardBranch: '18.75%',
+  classGroup: '31.25%',
+  totalVisits: '12.5%'
+} as const
+
 export const GatheringPlaceReportDocument: React.FC<GatheringPlaceReportDocumentProps> = ({
   report,
   items: overrideItems,
@@ -113,7 +121,32 @@ export const GatheringPlaceReportDocument: React.FC<GatheringPlaceReportDocument
 
       {/* 3. High-Fidelity Data Table */}
       <div className="gp-doc-table-wrap overflow-x-auto w-full">
-        <table className="gp-doc-table w-full border-collapse border border-amber-900/60 text-xs text-left">
+        <table
+          className="gp-doc-table w-full table-fixed border-collapse border border-amber-900/60 text-xs text-left"
+          style={{ tableLayout: 'fixed', width: '100%' }}
+        >
+          <colgroup>
+            <col
+              className="gp-col-sn"
+              style={{ width: GATHERING_PLACE_TABLE_COLUMN_WIDTHS.sn }}
+            />
+            <col
+              className="gp-col-member"
+              style={{ width: GATHERING_PLACE_TABLE_COLUMN_WIDTHS.memberName }}
+            />
+            <col
+              className="gp-col-unit"
+              style={{ width: GATHERING_PLACE_TABLE_COLUMN_WIDTHS.wardBranch }}
+            />
+            <col
+              className="gp-col-class"
+              style={{ width: GATHERING_PLACE_TABLE_COLUMN_WIDTHS.classGroup }}
+            />
+            <col
+              className="gp-col-visits"
+              style={{ width: GATHERING_PLACE_TABLE_COLUMN_WIDTHS.totalVisits }}
+            />
+          </colgroup>
           {/* Table Banner Title */}
           <thead>
             <tr>
@@ -126,19 +159,39 @@ export const GatheringPlaceReportDocument: React.FC<GatheringPlaceReportDocument
               </th>
             </tr>
             <tr className="gp-doc-thead-row bg-slate-100 text-slate-900 font-bold text-xs uppercase border-b border-amber-900/60">
-              <th className="gp-col-sn border border-amber-900/60 p-1.5 text-center w-12">
+              <th
+                scope="col"
+                className="gp-col-sn border border-amber-900/60 p-1.5 text-center whitespace-nowrap"
+                style={{ width: GATHERING_PLACE_TABLE_COLUMN_WIDTHS.sn }}
+              >
                 S/N
               </th>
-              <th className="gp-col-member border border-amber-900/60 p-1.5 min-w-[180px]">
+              <th
+                scope="col"
+                className="gp-col-member border border-amber-900/60 p-1.5 break-words"
+                style={{ width: GATHERING_PLACE_TABLE_COLUMN_WIDTHS.memberName }}
+              >
                 Member Name
               </th>
-              <th className="gp-col-unit border border-amber-900/60 p-1.5 min-w-[130px] text-center">
+              <th
+                scope="col"
+                className="gp-col-unit border border-amber-900/60 p-1.5 text-center break-words"
+                style={{ width: GATHERING_PLACE_TABLE_COLUMN_WIDTHS.wardBranch }}
+              >
                 Ward/Branch
               </th>
-              <th className="gp-col-class border border-amber-900/60 p-1.5 min-w-[240px]">
+              <th
+                scope="col"
+                className="gp-col-class border border-amber-900/60 p-1.5 break-words"
+                style={{ width: GATHERING_PLACE_TABLE_COLUMN_WIDTHS.classGroup }}
+              >
                 Class/Group
               </th>
-              <th className="gp-col-visits border border-amber-900/60 p-1.5 text-center w-20">
+              <th
+                scope="col"
+                className="gp-col-visits border border-amber-900/60 p-1.5 text-center whitespace-nowrap"
+                style={{ width: GATHERING_PLACE_TABLE_COLUMN_WIDTHS.totalVisits }}
+              >
                 Total Visits
               </th>
             </tr>
@@ -179,19 +232,19 @@ export const GatheringPlaceReportDocument: React.FC<GatheringPlaceReportDocument
                       className="gp-doc-row hover:bg-amber-50/40 text-slate-900 border-b border-amber-900/40"
                       style={{ pageBreakInside: 'avoid', breakInside: 'avoid' }}
                     >
-                      <td className="gp-col-sn border border-amber-900/60 p-1.5 text-center font-medium">
+                      <td className="gp-col-sn border border-amber-900/60 p-1.5 text-center font-medium whitespace-nowrap">
                         {item.serialNumber || idx + 1}
                       </td>
-                      <td className="gp-col-member border border-amber-900/60 p-1.5 font-bold text-slate-950">
+                      <td className="gp-col-member border border-amber-900/60 p-1.5 font-bold text-slate-950 break-words">
                         {item.attendeeName}
                       </td>
-                      <td className="gp-col-unit border border-amber-900/60 p-1.5 text-center">
+                      <td className="gp-col-unit border border-amber-900/60 p-1.5 text-center break-words">
                         {item.unitName}
                       </td>
-                      <td className="gp-col-class border border-amber-900/60 p-1.5 leading-snug text-slate-900 font-medium">
+                      <td className="gp-col-class border border-amber-900/60 p-1.5 leading-snug text-slate-900 font-medium break-words">
                         {item.classGroupDisplay}
                       </td>
-                      <td className="gp-col-visits border border-amber-900/60 p-1.5 text-center font-black text-slate-950 text-sm">
+                      <td className="gp-col-visits border border-amber-900/60 p-1.5 text-center font-black text-slate-950 text-sm whitespace-nowrap">
                         {item.totalVisits}
                       </td>
                     </tr>

@@ -176,9 +176,13 @@ export const adminService = {
     // PostgREST embedding errors caused by multiple foreign keys (user_id and assigned_by).
     let rolesRes: { data: any[] | null; error: any } = await supabase
       .from('user_roles')
-      .select('user_id, role_name, is_stake_president, is_stake_wide_authorized')
+      .select('user_id, role_name, is_stake_president, is_stake_wide_authorized, can_merge_duplicate_participants')
 
-    if (rolesRes.error && rolesRes.error.message?.toLowerCase().includes('is_stake_wide_authorized')) {
+    if (
+      rolesRes.error &&
+      (rolesRes.error.message?.toLowerCase().includes('is_stake_wide_authorized') ||
+        rolesRes.error.message?.toLowerCase().includes('can_merge_duplicate_participants'))
+    ) {
       rolesRes = await supabase
         .from('user_roles')
         .select('user_id, role_name, is_stake_president')
@@ -201,6 +205,7 @@ export const adminService = {
     const rolesByUser: Record<string, AppRole[]> = {}
     const isPresidentByUser: Record<string, boolean> = {}
     const isStakeWideAuthByUser: Record<string, boolean> = {}
+    const canMergeDuplicatesByUser: Record<string, boolean> = {}
     for (const r of rolesRes.data || []) {
       if (!rolesByUser[r.user_id]) {
         rolesByUser[r.user_id] = []
@@ -211,6 +216,12 @@ export const adminService = {
       }
       if (r.role_name === 'ysa_leader' && (r as any).is_stake_wide_authorized) {
         isStakeWideAuthByUser[r.user_id] = true
+      }
+      if (
+        (r.role_name === 'ysa_leader' || r.role_name === 'stake_clerk') &&
+        (r as any).can_merge_duplicate_participants
+      ) {
+        canMergeDuplicatesByUser[r.user_id] = true
       }
     }
 
@@ -240,6 +251,7 @@ export const adminService = {
         phoneNumber: u.phone_number || null,
         isStakePresident: Boolean(isPresidentByUser[u.id]),
         isStakeWideAuthorized: Boolean(isStakeWideAuthByUser[u.id]),
+        canMergeDuplicateParticipants: Boolean(canMergeDuplicatesByUser[u.id]),
         roles,
         unitAssignments,
         unitId: unitAssignments[0]?.unitId || null,
@@ -292,6 +304,20 @@ export const adminService = {
   async setYsaLeaderStakeWideAuthorized(userId: string, isAuthorized: boolean): Promise<void> {
     const { error } = await supabase.rpc('rpc_set_ysa_leader_stake_wide_authorization', {
       p_user_id: userId,
+      p_authorized: isAuthorized
+    })
+
+    if (error) throw new Error(error.message)
+  },
+
+  async setParticipantMergeAuthorization(
+    userId: string,
+    roleName: 'ysa_leader' | 'stake_clerk',
+    isAuthorized: boolean
+  ): Promise<void> {
+    const { error } = await supabase.rpc('rpc_set_participant_merge_authorization', {
+      p_user_id: userId,
+      p_role_name: roleName,
       p_authorized: isAuthorized
     })
 

@@ -302,7 +302,8 @@ const ISOLATED_PRINT_CSS = `
     padding: 5px 6px !important;
     vertical-align: middle;
     word-wrap: break-word;
-    overflow-wrap: anywhere;
+    overflow-wrap: break-word;
+    word-break: normal;
     color: #0f172a !important;
   }
 
@@ -325,11 +326,11 @@ const ISOLATED_PRINT_CSS = `
     font-size: 8.5pt !important;
   }
 
-  .gp-col-sn { width: 7%; text-align: center !important; font-weight: 600; }
-  .gp-col-member { width: 24%; font-weight: 700; }
-  .gp-col-unit { width: 19%; text-align: center !important; }
-  .gp-col-class { width: 38%; }
-  .gp-col-visits { width: 12%; text-align: center !important; font-weight: 800; }
+  .gp-col-sn { width: 6.25% !important; text-align: center !important; font-weight: 600; }
+  .gp-col-member { width: 31.25% !important; font-weight: 700; word-wrap: break-word; overflow-wrap: break-word; }
+  .gp-col-unit { width: 18.75% !important; text-align: center !important; word-wrap: break-word; overflow-wrap: break-word; }
+  .gp-col-class { width: 31.25% !important; word-wrap: break-word; overflow-wrap: break-word; }
+  .gp-col-visits { width: 12.5% !important; text-align: center !important; font-weight: 800; }
 
   .gp-doc-unit-section-row {
     break-after: avoid !important;

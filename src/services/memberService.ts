@@ -756,7 +756,14 @@ export const memberService = {
       email: m.email,
       homeUnitId: m.home_unit_id,
       homeUnitName: m.stake_units?.unit_name,
+      membershipClassification: m.membership_classification || 'member',
       isActive: m.is_active,
+      isMerged: Boolean(m.is_merged),
+      mergedIntoMemberId: m.merged_into_member_id || null,
+      mergedAt: m.merged_at || null,
+      mergedBy: m.merged_by || null,
+      mergeReason: m.merge_reason || null,
+      mergeEventId: m.merge_event_id || null,
       createdAt: m.created_at,
       updatedAt: m.updated_at
     }))
@@ -800,7 +807,10 @@ export const memberService = {
       email: data.email,
       homeUnitId: data.home_unit_id,
       homeUnitName: data.stake_units?.unit_name,
+      membershipClassification: data.membership_classification || 'member',
       isActive: data.is_active,
+      isMerged: Boolean(data.is_merged),
+      mergedIntoMemberId: data.merged_into_member_id || null,
       createdAt: data.created_at
     }
   },

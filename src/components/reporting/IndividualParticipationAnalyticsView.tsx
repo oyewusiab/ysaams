@@ -13,7 +13,9 @@ import {
   Award,
   CheckSquare,
   Square,
-  X
+  X,
+  AlertTriangle,
+  GitCompare
 } from 'lucide-react'
 import { useAuth } from '../../context/AuthContext'
 import { getLagosDate, getLagosParts } from '../../lib/timezone'
@@ -33,12 +35,14 @@ import {
   individualAnalyticsService,
   resolveAnalyticsAccess
 } from '../../services/individualAnalyticsService'
+import { participantDuplicateService } from '../../services/participantDuplicateService'
 
 interface IndividualParticipationAnalyticsViewProps {
   units: StakeUnit[]
   activities: ActivityDefinition[]
   sessions: ActivitySession[]
   members: MemberRecord[]
+  onNavigateToReconciliation?: (opts?: { searchQuery?: string; selectedKeys?: string[] }) => void
 }
 
 const ANALYTICS_REPORT_LABELS: Record<AnalyticsReportType, string> = {
@@ -52,9 +56,9 @@ const ANALYTICS_REPORT_LABELS: Record<AnalyticsReportType, string> = {
 
 export const IndividualParticipationAnalyticsView: React.FC<
   IndividualParticipationAnalyticsViewProps
-> = ({ units, activities, sessions, members }) => {
+> = ({ units, activities, sessions, members, onNavigateToReconciliation }) => {
   const access = useAuth()
-  const { user } = access
+  const { user, canIdentifyDuplicateParticipants, duplicateReconciliationUnitFilter } = access
   const scope = useMemo(() => resolveAnalyticsAccess(access, units), [access, units])
 
   const lagosParts = getLagosParts(new Date())
@@ -86,6 +90,40 @@ export const IndividualParticipationAnalyticsView: React.FC<
     value: string
     label: string
   } | null>(null)
+
+  const duplicateSuggestions = useMemo(() => {
+    if (!canIdentifyDuplicateParticipants) return []
+    const attendanceFromResult = (result?.allMatchingRecords || []).map((r) => ({
+      id: r.recordId,
+      sessionId: r.sessionId,
+      memberId: null,
+      attendeeName: r.attendeeName,
+      isNonMember: r.classification === 'non_member',
+      unitId: r.unitId,
+      unitName: r.unitName,
+      selectedClass: r.selectedClass,
+      additionalClasses: r.additionalClasses || null,
+      checkInTime: r.checkInTime
+    }))
+    const summaries = participantDuplicateService.buildParticipantIdentitySummaries({
+      members,
+      attendanceRecords: attendanceFromResult,
+      sessionVisitors: [],
+      sessions,
+      units
+    })
+    return participantDuplicateService.detectDuplicateParticipants({
+      participants: summaries,
+      unitScopeIds: duplicateReconciliationUnitFilter
+    })
+  }, [
+    canIdentifyDuplicateParticipants,
+    members,
+    result?.allMatchingRecords,
+    sessions,
+    units,
+    duplicateReconciliationUnitFilter
+  ])
 
   const availableClasses = useMemo(() => {
     const clsSet = new Set<string>()
@@ -245,8 +283,50 @@ export const IndividualParticipationAnalyticsView: React.FC<
               <span>Unit Scope: {scopeLabel}</span>
             </span>
           )}
+          {canIdentifyDuplicateParticipants && onNavigateToReconciliation && (
+            <button
+              type="button"
+              onClick={() =>
+                onNavigateToReconciliation({
+                  searchQuery: criteria.searchQuery || undefined
+                })
+              }
+              className="px-3 py-1 rounded-full bg-slate-800 hover:bg-slate-700 border border-slate-700 text-emerald-300 font-semibold flex items-center space-x-1.5 cursor-pointer"
+            >
+              <GitCompare className="w-3.5 h-3.5" />
+              <span>Duplicate Reconciliation</span>
+            </button>
+          )}
         </div>
       </div>
+
+      {canIdentifyDuplicateParticipants && duplicateSuggestions.length > 0 && (
+        <div className="p-3.5 rounded-2xl bg-amber-950/40 border border-amber-600/40 text-amber-200 flex flex-wrap items-center justify-between gap-3 text-xs no-print">
+          <div className="flex items-start gap-2.5">
+            <AlertTriangle className="w-4 h-4 text-amber-400 flex-shrink-0 mt-0.5" />
+            <div>
+              <span className="font-bold text-amber-100">
+                {duplicateSuggestions.length} Possible Duplicate Participant Pair(s) Detected:
+              </span>{' '}
+              Some analytics metrics may be split across separate profiles (e.g.{' '}
+              {duplicateSuggestions[0].participants.map((p) => p.fullName).join(' vs ')}).
+            </div>
+          </div>
+          {onNavigateToReconciliation && (
+            <button
+              type="button"
+              onClick={() =>
+                onNavigateToReconciliation({
+                  searchQuery: duplicateSuggestions[0]?.participants[0]?.fullName
+                })
+              }
+              className="px-3 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-500 text-slate-950 font-bold cursor-pointer"
+            >
+              Inspect in Duplicate Reconciliation
+            </button>
+          )}
+        </div>
+      )}
 
       {/* Combined Multi-Criteria Filter & Export Controls */}
       <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 shadow-xl space-y-4 no-print text-xs">

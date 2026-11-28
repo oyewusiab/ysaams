@@ -331,13 +331,17 @@ export const authService = {
         return { profile: null, notFound: true }
       }
 
-      // Fetch user roles (fallback cleanly if is_stake_wide_authorized column is not yet migrated)
+      // Fetch user roles (fallback cleanly if newer governance columns are not yet migrated)
       let { data: rolesData, error: rolesError } = await supabase
         .from('user_roles')
-        .select('role_name, is_stake_president, is_stake_wide_authorized')
+        .select('role_name, is_stake_president, is_stake_wide_authorized, can_merge_duplicate_participants')
         .eq('user_id', userId)
 
-      if (rolesError && rolesError.message.toLowerCase().includes('is_stake_wide_authorized')) {
+      if (
+        rolesError &&
+        (rolesError.message.toLowerCase().includes('is_stake_wide_authorized') ||
+          rolesError.message.toLowerCase().includes('can_merge_duplicate_participants'))
+      ) {
         const fallbackRolesRes = await supabase
           .from('user_roles')
           .select('role_name, is_stake_president')
@@ -360,6 +364,11 @@ export const authService = {
       )
       const isStakeWideAuthorized = (rolesData || []).some(
         (r: any) => r.role_name === 'ysa_leader' && r.is_stake_wide_authorized === true
+      )
+      const canMergeDuplicateParticipants = (rolesData || []).some(
+        (r: any) =>
+          (r.role_name === 'ysa_leader' || r.role_name === 'stake_clerk') &&
+          r.can_merge_duplicate_participants === true
       )
 
       // Fetch unit assignments
@@ -385,6 +394,7 @@ export const authService = {
           phoneNumber: (data as any).phone_number || null,
           isStakePresident,
           isStakeWideAuthorized,
+          canMergeDuplicateParticipants,
           roles,
           unitAssignments,
           unitId: unitAssignments[0]?.unitId || null,

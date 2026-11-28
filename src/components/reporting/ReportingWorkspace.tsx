@@ -54,6 +54,7 @@ interface ReportingWorkspaceProps {
   sessions: ActivitySession[]
   members: MemberRecord[]
   usersList?: UserProfile[]
+  onNavigateToReconciliation?: (opts?: { searchQuery?: string; selectedKeys?: string[] }) => void
 }
 
 const REPORT_TYPE_LABELS: Record<ReportType, string> = {
@@ -95,7 +96,8 @@ export const ReportingWorkspace: React.FC<ReportingWorkspaceProps> = ({
   activities,
   sessions: _sessions,
   members,
-  usersList = []
+  usersList = [],
+  onNavigateToReconciliation
 }) => {
   const {
     hasStakeWideReadAccess,
@@ -550,6 +552,7 @@ export const ReportingWorkspace: React.FC<ReportingWorkspaceProps> = ({
               activities={activities}
               sessions={_sessions}
               members={members}
+              onNavigateToReconciliation={onNavigateToReconciliation}
             />
           ) : (
             <div className="p-8 text-center text-red-400 text-xs">
@@ -572,6 +575,7 @@ export const ReportingWorkspace: React.FC<ReportingWorkspaceProps> = ({
               members={members}
               usersList={usersList}
               initialTab="adjustments"
+              onNavigateToReconciliation={onNavigateToReconciliation}
             />
           ) : (
             <div className="p-8 text-center text-red-400 text-xs">
@@ -589,6 +593,7 @@ export const ReportingWorkspace: React.FC<ReportingWorkspaceProps> = ({
               members={members}
               usersList={usersList}
               initialTab="workspace"
+              onNavigateToReconciliation={onNavigateToReconciliation}
             />
           ) : isUnitLeader ? (
             <UnitLeaderGatheringPlaceReportsView units={units} />

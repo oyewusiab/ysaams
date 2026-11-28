@@ -22,6 +22,7 @@ export interface DerivedLeadershipAccess {
   canRecordManualAttendance: boolean
   canAccessGatheringPlace: boolean
   canGenerateGatheringPlaceReport: boolean
+  canManageGatheringPlaceReports: boolean
   canApproveGatheringPlaceReport: boolean
   canSignGatheringPlaceReport: boolean
   canInitiateAttendanceAdjustment: boolean
@@ -29,10 +30,14 @@ export interface DerivedLeadershipAccess {
   canInitiateAttendanceCorrection: boolean
   canOverrideAttendanceCorrection: boolean
   canAccessIndividualAnalytics: boolean
+  canIdentifyDuplicateParticipants: boolean
+  canMergeDuplicateParticipants: boolean
+  canReverseParticipantMerge: boolean
   assignedUnitIds: string[]
   manageableUnitIds: string[]
   reportUnitFilter: string[] | null
   analyticsUnitFilter: string[] | null
+  duplicateReconciliationUnitFilter: string[] | null
 }
 
 /**
@@ -43,7 +48,8 @@ export function deriveLeadershipAccess(
   roles: AppRole[],
   unitAssignments: UserUnitAssignment[] = [],
   isStakePresident = false,
-  isStakeWideAuthorized = false
+  isStakeWideAuthorized = false,
+  canMergeDuplicates = false
 ): DerivedLeadershipAccess {
   const isSystemAdmin = roles.includes('system_admin')
   // Strictly system_admin or stake_presidency (governs session reopening, user directory, and audit logs)
@@ -140,7 +146,12 @@ export function deriveLeadershipAccess(
     roles.includes('stake_clerk') ||
     hasYsaLeaderScope
 
-  // Gathering Place Monthly Report Approval: strictly system_admin or verified Stake President (never ysa_leader)
+  // Gathering Place Monthly Report Post-Generation Management (edit/revise, archive, restore, withdraw, version history):
+  // Strictly system_admin or stake_presidency (counselors gain management without Stake President approval authority)
+  const canManageGatheringPlaceReports =
+    isSystemAdmin || roles.includes('stake_presidency')
+
+  // Gathering Place Monthly Report Approval: strictly system_admin or verified Stake President (never ysa_leader or counselors)
   const canApproveGatheringPlaceReport =
     isSystemAdmin || (roles.includes('stake_presidency') && isPresident)
 
@@ -191,6 +202,29 @@ export function deriveLeadershipAccess(
       ? manageableUnitIds
       : bishopUnitIds
 
+  // Duplicate Participant Identification & Reconciliation Permissions (Section 3.6 Matrix):
+  // - system_admin / stake_presidency: stake-wide identify + compare + merge + reverse
+  // - ysa_leader (with explicit stake-wide auth or assigned units): identify + compare; merge ONLY when explicitly authorized
+  // - stake_clerk: identify + compare stake-wide; merge ONLY when explicitly authorized
+  // - unit leaders (bishop, branch_president, ward_clerk, branch_clerk with assigned units): identify + compare within assigned units ONLY; NEVER merge
+  const canIdentifyDuplicateParticipants =
+    isSystemAdmin ||
+    roles.includes('stake_presidency') ||
+    isStakeClerk ||
+    hasYsaLeaderScope ||
+    (isUnitLeader && assignedUnitIds.length > 0)
+
+  const canMergeDuplicateParticipants =
+    isSystemAdmin ||
+    roles.includes('stake_presidency') ||
+    ((hasYsaLeaderScope || isStakeClerk) && Boolean(canMergeDuplicates))
+
+  const canReverseParticipantMerge =
+    isSystemAdmin || roles.includes('stake_presidency')
+
+  const duplicateReconciliationUnitFilter: string[] | null =
+    hasStakeWideReadAccess ? null : assignedUnitIds
+
   return {
     isSystemAdmin,
     isStakeLeader,
@@ -206,6 +240,7 @@ export function deriveLeadershipAccess(
     canRecordManualAttendance,
     canAccessGatheringPlace,
     canGenerateGatheringPlaceReport,
+    canManageGatheringPlaceReports,
     canApproveGatheringPlaceReport,
     canSignGatheringPlaceReport,
     canInitiateAttendanceAdjustment,
@@ -213,10 +248,14 @@ export function deriveLeadershipAccess(
     canInitiateAttendanceCorrection,
     canOverrideAttendanceCorrection,
     canAccessIndividualAnalytics,
+    canIdentifyDuplicateParticipants,
+    canMergeDuplicateParticipants,
+    canReverseParticipantMerge,
     assignedUnitIds,
     manageableUnitIds,
     reportUnitFilter,
-    analyticsUnitFilter
+    analyticsUnitFilter,
+    duplicateReconciliationUnitFilter
   }
 }
 
@@ -441,7 +480,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     roles,
     user?.unitAssignments || [],
     user?.isStakePresident || false,
-    user?.isStakeWideAuthorized || false
+    user?.isStakeWideAuthorized || false,
+    user?.canMergeDuplicateParticipants || false
   )
 
   const signOut = async () => {

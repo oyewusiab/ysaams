@@ -13,6 +13,7 @@ export type GatheringPlaceReportStatus =
   | 'approved'
   | 'disapproved'
   | 'archived'
+  | 'withdrawn'
 
 export interface StakeLeaderSignature {
   id: string
@@ -103,6 +104,23 @@ export interface GatheringPlaceMonthlyReport {
   disapprovalReason?: string | null
   hasPendingRevision?: boolean
   revisionTriggerReason?: string | null
+  revisionReason?: string | null
+  previousStatus?: GatheringPlaceReportStatus | null
+  archivedBy?: string | null
+  archivedByName?: string | null
+  archivedAt?: string | null
+  archiveReason?: string | null
+  restoredBy?: string | null
+  restoredByName?: string | null
+  restoredAt?: string | null
+  restoreReason?: string | null
+  withdrawnBy?: string | null
+  withdrawnByName?: string | null
+  withdrawnByRole?: string | null
+  withdrawnAt?: string | null
+  withdrawalReason?: string | null
+  lastModifiedBy?: string | null
+  unresolvedDuplicateWarning?: UnresolvedDuplicateWarningSnapshot | null
   signatoryRole?: string | null
   signedAt?: string | null
   correctionRequestedBy?: string | null
@@ -112,6 +130,19 @@ export interface GatheringPlaceMonthlyReport {
   createdAt: string
   updatedAt: string
   items?: GatheringPlaceReportItem[]
+}
+
+export interface UnresolvedDuplicateWarningSnapshot {
+  candidateCount: number
+  highConfidenceCount: number
+  acknowledgedBy?: string | null
+  acknowledgedAt?: string | null
+  acknowledgedNote?: string | null
+  samplePairs?: Array<{
+    fingerprint: string
+    names: string[]
+    confidenceLevel: 'high' | 'medium' | 'low'
+  }>
 }
 
 export interface GatheringPlaceReportHistory {
@@ -125,4 +156,55 @@ export interface GatheringPlaceReportHistory {
   version: number
   snapshotSummary?: Record<string, any>
   createdAt: string
+}
+
+export interface ReportVersionChainResult {
+  rootReportId: string
+  requestedReportId: string
+  versions: GatheringPlaceMonthlyReport[]
+  history: GatheringPlaceReportHistory[]
+}
+
+export interface ReportVersionDiffItemChange {
+  memberId?: string | null
+  attendeeName: string
+  unitName: string
+  changeType: 'added' | 'removed' | 'visits_changed' | 'details_changed'
+  previousVisits?: number | null
+  nextVisits?: number | null
+  previousClasses?: string | null
+  nextClasses?: string | null
+}
+
+export interface ReportVersionDiffSummary {
+  baseVersionId: string
+  baseVersionNumber: number
+  targetVersionId: string
+  targetVersionNumber: number
+  changedFields: Array<{
+    field: string
+    label: string
+    before: string
+    after: string
+  }>
+  participantCountDelta: number
+  totalVisitsDelta: number
+  itemChanges: ReportVersionDiffItemChange[]
+}
+
+export interface EditGatheringPlaceReportResult {
+  success: boolean
+  mode: 'updated_in_place' | 'new_version'
+  reportId: string
+  parentReportId?: string | null
+  version: number
+  status: GatheringPlaceReportStatus
+}
+
+export interface ReportLifecycleActionResult {
+  success: boolean
+  reportId: string
+  status: GatheringPlaceReportStatus
+  previousStatus?: GatheringPlaceReportStatus | null
+  actionAt?: string | null
 }

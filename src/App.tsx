@@ -64,6 +64,7 @@ export function resolveLeadershipSubpath(path: string): LeadershipRoute {
   if (clean === 'sessions') return 'activities'
   if (clean === 'audit') return 'audit-logs'
   if (clean === 'admin') return 'users'
+  if (clean === 'duplicates') return 'reconciliation'
   if (
     clean === 'gathering-place' ||
     clean === 'gathering-place/assessment' ||
@@ -77,6 +78,7 @@ export function resolveLeadershipSubpath(path: string): LeadershipRoute {
     'activities',
     'attendance',
     'members',
+    'reconciliation',
     'reports',
     'units',
     'users',

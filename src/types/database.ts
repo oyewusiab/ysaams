@@ -48,6 +48,7 @@ export interface UserProfile {
   phoneNumber?: string | null
   isStakePresident?: boolean
   isStakeWideAuthorized?: boolean
+  canMergeDuplicateParticipants?: boolean
   roles: AppRole[]
   unitAssignments?: UserUnitAssignment[]
   unitId?: string | null
@@ -69,7 +70,14 @@ export interface MemberRecord {
   email?: string | null
   homeUnitId: string
   homeUnitName?: string
+  membershipClassification?: 'member' | 'visitor'
   isActive: boolean
+  isMerged?: boolean
+  mergedIntoMemberId?: string | null
+  mergedAt?: string | null
+  mergedBy?: string | null
+  mergeReason?: string | null
+  mergeEventId?: string | null
   createdAt: string
   updatedAt?: string
 }
@@ -180,6 +188,9 @@ export interface AttendanceRecord {
   isManualAdjustment?: boolean
   correctionId?: string | null
   supersededByRecordId?: string | null
+  originalMemberId?: string | null
+  mergeEventId?: string | null
+  additionalClasses?: string[] | null
 }
 
 export interface SessionVisitor {
@@ -197,11 +208,15 @@ export interface SessionVisitor {
   voidedBy?: string | null
   voidReason?: string | null
   correctionId?: string | null
+  mergedIntoMemberId?: string | null
+  mergedAt?: string | null
+  mergeEventId?: string | null
   createdAt: string
 }
 
 export * from './attendanceCorrection'
 export * from './dataRetention'
+export * from './participantReconciliation'
 
 export interface AuditLogEntry {
   id: string
@@ -220,6 +235,7 @@ export type LeadershipRoute =
   | 'activities'
   | 'attendance'
   | 'members'
+  | 'reconciliation'
   | 'reports'
   | 'units'
   | 'users'

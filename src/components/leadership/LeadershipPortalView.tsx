@@ -16,7 +16,8 @@ import {
   ExternalLink,
   Upload,
   FileSpreadsheet,
-  BookOpen
+  BookOpen,
+  GitCompare
 } from 'lucide-react'
 import { useAuth } from '../../context/AuthContext'
 import {
@@ -47,10 +48,12 @@ import {
 } from '../../services/activityService'
 import { attendanceService } from '../../services/attendanceService'
 import { reportService } from '../../services/reportService'
+import { gatheringPlaceReportService } from '../../services/gatheringPlaceReportService'
 import { ReportingWorkspace } from '../reporting/ReportingWorkspace'
 import { LiveActiveSessionView } from '../reporting/LiveActiveSessionView'
 import { DataRetentionPanel } from '../reporting/DataRetentionPanel'
 import { GatheringPlaceLeadershipView } from '../gatheringPlace/GatheringPlaceLeadershipView'
+import { ParticipantReconciliationWorkspace } from '../reconciliation/ParticipantReconciliationWorkspace'
 import {
   getRolePermittedNavItems,
   isLeadershipRoutePermitted,
@@ -93,6 +96,10 @@ export const LeadershipPortalView: React.FC<LeadershipPortalViewProps> = ({
     canManageMembers,
     canRecordManualAttendance,
     canAccessGatheringPlace,
+    canIdentifyDuplicateParticipants,
+    canMergeDuplicateParticipants,
+    canReverseParticipantMerge,
+    duplicateReconciliationUnitFilter,
     manageableUnitIds,
     reportUnitFilter,
     isPasswordRecovery,
@@ -103,6 +110,16 @@ export const LeadershipPortalView: React.FC<LeadershipPortalViewProps> = ({
     cancelPasswordRecovery,
     clearAuthCallbackFeedback
   } = useAuth()
+
+  const [reconciliationLaunchContext, setReconciliationLaunchContext] = useState<{
+    searchQuery?: string
+    selectedKeys?: string[]
+  }>({})
+
+  const openReconciliation = (opts?: { searchQuery?: string; selectedKeys?: string[] }) => {
+    setReconciliationLaunchContext(opts || {})
+    onNavigateSubpath('reconciliation')
+  }
 
   // Sign In & Recovery State
   const [loginEmail, setLoginEmail] = useState('')
@@ -261,7 +278,8 @@ export const LeadershipPortalView: React.FC<LeadershipPortalViewProps> = ({
   // Member Census Search & Filter
   const [memberSearchQuery, setMemberSearchQuery] = useState('')
   const [memberUnitFilter, setMemberUnitFilter] = useState('all')
-  const [memberStatusFilter, setMemberStatusFilter] = useState<'all' | 'active' | 'archived'>('active')
+  const [memberStatusFilter, setMemberStatusFilter] = useState<'all' | 'active' | 'archived' | 'merged'>('active')
+  const [gpReportsForReconciliation, setGpReportsForReconciliation] = useState<any[]>([])
 
   const unitFilter: string[] | null = reportUnitFilter
 
@@ -288,6 +306,15 @@ export const LeadershipPortalView: React.FC<LeadershipPortalViewProps> = ({
         setMembers(mList)
         if (!isStakeLeader && manageableUnitIds.length === 1 && !newMemberUnitId) {
           setNewMemberUnitId(manageableUnitIds[0])
+        }
+      } else if (currentSubpath === 'reconciliation') {
+        if (canIdentifyDuplicateParticipants) {
+          const [uList, rList] = await Promise.all([
+            adminService.listUnits(),
+            user ? gatheringPlaceReportService.listReports(user).catch(() => []) : Promise.resolve([])
+          ])
+          setUnits(uList)
+          setGpReportsForReconciliation(rList)
         }
       } else if (currentSubpath === 'activities') {
         const [uList, aList, sList] = await Promise.all([
@@ -647,8 +674,9 @@ export const LeadershipPortalView: React.FC<LeadershipPortalViewProps> = ({
 
   // Filtered members for Member Census search & filter
   const filteredMembersList = members.filter((m) => {
-    if (memberStatusFilter === 'active' && !m.isActive) return false
-    if (memberStatusFilter === 'archived' && m.isActive) return false
+    if (memberStatusFilter === 'active' && (!m.isActive || m.isMerged)) return false
+    if (memberStatusFilter === 'archived' && (m.isActive || m.isMerged)) return false
+    if (memberStatusFilter === 'merged' && !m.isMerged) return false
     if (memberUnitFilter && memberUnitFilter !== 'all' && m.homeUnitId !== memberUnitFilter) return false
     if (memberSearchQuery.trim()) {
       const q = memberSearchQuery.toLowerCase().trim()
@@ -2833,16 +2861,28 @@ export const LeadershipPortalView: React.FC<LeadershipPortalViewProps> = ({
               </div>
             ) : (
               <div className="bg-slate-950 border border-slate-800 rounded-2xl p-6">
-                <div className="flex items-center space-x-3 mb-4">
-                  <div className="p-2.5 bg-emerald-950/80 border border-emerald-500/30 text-emerald-400 rounded-xl">
-                    <UserCheck className="w-5 h-5" />
+                <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+                  <div className="flex items-center space-x-3">
+                    <div className="p-2.5 bg-emerald-950/80 border border-emerald-500/30 text-emerald-400 rounded-xl">
+                      <UserCheck className="w-5 h-5" />
+                    </div>
+                    <div>
+                      <h3 className="text-base font-bold text-white">Authorized Leader Check-In</h3>
+                      <p className="text-xs text-slate-400">
+                        Directly check in an active member within your unit authority. Audited with caller credentials.
+                      </p>
+                    </div>
                   </div>
-                  <div>
-                    <h3 className="text-base font-bold text-white">Authorized Leader Check-In</h3>
-                    <p className="text-xs text-slate-400">
-                      Directly check in an active member within your unit authority. Audited with caller credentials.
-                    </p>
-                  </div>
+                  {canIdentifyDuplicateParticipants && (
+                    <button
+                      type="button"
+                      onClick={() => openReconciliation()}
+                      className="px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-emerald-300 text-xs font-semibold flex items-center space-x-1.5 cursor-pointer"
+                    >
+                      <GitCompare className="w-3.5 h-3.5" />
+                      <span>Duplicate Reconciliation</span>
+                    </button>
+                  )}
                 </div>
 
                 <form onSubmit={handleManualCheckIn} className="space-y-4">
@@ -3090,11 +3130,12 @@ export const LeadershipPortalView: React.FC<LeadershipPortalViewProps> = ({
                 >
                   <option value="active">Active Members Only</option>
                   <option value="archived">Archived Records</option>
+                  <option value="merged">Merged Historical Records</option>
                   <option value="all">All Statuses</option>
                 </select>
               </div>
 
-              <div className="text-xs text-slate-400">
+              <div className="flex flex-wrap items-center gap-3 text-xs text-slate-400">
                 <span>Showing <strong className="text-white">{filteredMembersList.length}</strong> of {members.length} members</span>
                 {(memberSearchQuery || memberUnitFilter !== 'all' || memberStatusFilter !== 'active') && (
                   <button
@@ -3104,9 +3145,19 @@ export const LeadershipPortalView: React.FC<LeadershipPortalViewProps> = ({
                       setMemberUnitFilter('all')
                       setMemberStatusFilter('active')
                     }}
-                    className="ml-3 text-emerald-400 hover:text-emerald-300 underline font-medium"
+                    className="text-emerald-400 hover:text-emerald-300 underline font-medium"
                   >
                     Reset Filters
+                  </button>
+                )}
+                {canIdentifyDuplicateParticipants && (
+                  <button
+                    type="button"
+                    onClick={() => openReconciliation({ searchQuery: memberSearchQuery || undefined })}
+                    className="px-3 py-1.5 rounded-lg bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-500/40 text-emerald-300 font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <GitCompare className="w-3.5 h-3.5" />
+                    <span>Find / Reconcile Duplicates</span>
                   </button>
                 )}
               </div>
@@ -3120,7 +3171,9 @@ export const LeadershipPortalView: React.FC<LeadershipPortalViewProps> = ({
                     <th className="px-4 py-3">Unit</th>
                     <th className="px-4 py-3">Phone</th>
                     <th className="px-4 py-3">Status</th>
-                    {canManageMembers && <th className="px-4 py-3 text-right">Action</th>}
+                    {(canManageMembers || canIdentifyDuplicateParticipants) && (
+                      <th className="px-4 py-3 text-right">Action</th>
+                    )}
                   </tr>
                 </thead>
                 <tbody>
@@ -3130,32 +3183,54 @@ export const LeadershipPortalView: React.FC<LeadershipPortalViewProps> = ({
                       <td className="px-4 py-3">{m.homeUnitName || 'Unit'}</td>
                       <td className="px-4 py-3">{m.phoneNumber || '-'}</td>
                       <td className="px-4 py-3">
-                        <span className={`px-2 py-0.5 rounded text-[10px] ${m.isActive ? 'bg-emerald-950 text-emerald-400 border border-emerald-800' : 'bg-red-950 text-red-400'}`}>
-                          {m.isActive ? 'Active' : 'Archived'}
-                        </span>
+                        {m.isMerged ? (
+                          <span className="px-2 py-0.5 rounded text-[10px] bg-indigo-950 text-indigo-300 border border-indigo-700 font-semibold">
+                            Merged Historical
+                          </span>
+                        ) : (
+                          <span className={`px-2 py-0.5 rounded text-[10px] ${m.isActive ? 'bg-emerald-950 text-emerald-400 border border-emerald-800' : 'bg-red-950 text-red-400'}`}>
+                            {m.isActive ? 'Active' : 'Archived'}
+                          </span>
+                        )}
                       </td>
-                      {canManageMembers && (
-                        <td className="px-4 py-3 text-right">
-                          <button
-                            onClick={async () => {
-                              try {
-                                await memberService.toggleMemberStatus(m.id, !m.isActive)
-                                await loadCurrentSubpathData()
-                              } catch (err: any) {
-                                setStatusMsg({ type: 'error', text: err?.message || 'Failed to update member status' })
+                      {(canManageMembers || canIdentifyDuplicateParticipants) && (
+                        <td className="px-4 py-3 text-right space-x-2">
+                          {canIdentifyDuplicateParticipants && !m.isMerged && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                openReconciliation({
+                                  searchQuery: m.fullName,
+                                  selectedKeys: [`member:${m.id}`]
+                                })
                               }
-                            }}
-                            className="text-[11px] text-slate-400 hover:text-white"
-                          >
-                            {m.isActive ? 'Archive' : 'Restore'}
-                          </button>
+                              className="text-[11px] text-emerald-400 hover:text-emerald-300 font-semibold cursor-pointer"
+                            >
+                              Check Duplicates
+                            </button>
+                          )}
+                          {canManageMembers && !m.isMerged && (
+                            <button
+                              onClick={async () => {
+                                try {
+                                  await memberService.toggleMemberStatus(m.id, !m.isActive)
+                                  await loadCurrentSubpathData()
+                                } catch (err: any) {
+                                  setStatusMsg({ type: 'error', text: err?.message || 'Failed to update member status' })
+                                }
+                              }}
+                              className="text-[11px] text-slate-400 hover:text-white"
+                            >
+                              {m.isActive ? 'Archive' : 'Restore'}
+                            </button>
+                          )}
                         </td>
                       )}
                     </tr>
                   ))}
                   {filteredMembersList.length === 0 && (
                     <tr>
-                      <td colSpan={canManageMembers ? 5 : 4} className="px-4 py-6 text-center text-slate-500">
+                      <td colSpan={(canManageMembers || canIdentifyDuplicateParticipants) ? 5 : 4} className="px-4 py-6 text-center text-slate-500">
                         {members.length === 0
                           ? 'No members registered in census yet.'
                           : 'No members match the current search or filter criteria.'}
@@ -3486,6 +3561,23 @@ export const LeadershipPortalView: React.FC<LeadershipPortalViewProps> = ({
           </div>
         )}
 
+        {/* 5B. PARTICIPANT DUPLICATE RECONCILIATION WORKSPACE */}
+        {currentSubpath === 'reconciliation' && user && (
+          <ParticipantReconciliationWorkspace
+            caller={user}
+            units={units}
+            canIdentifyDuplicateParticipants={canIdentifyDuplicateParticipants}
+            canMergeDuplicateParticipants={canMergeDuplicateParticipants}
+            canReverseParticipantMerge={canReverseParticipantMerge}
+            unitScopeIds={duplicateReconciliationUnitFilter}
+            canViewVerifiedContact={isStakeLeader}
+            reports={gpReportsForReconciliation}
+            initialSearchQuery={reconciliationLaunchContext.searchQuery}
+            initialSelectedKeys={reconciliationLaunchContext.selectedKeys}
+            onMergeCompleted={loadCurrentSubpathData}
+          />
+        )}
+
         {/* 6. REPORTS & EXPORTS VIEW */}
         {currentSubpath === 'reports' && (
           <ReportingWorkspace
@@ -3494,6 +3586,7 @@ export const LeadershipPortalView: React.FC<LeadershipPortalViewProps> = ({
             sessions={sessions}
             members={members}
             usersList={usersList}
+            onNavigateToReconciliation={openReconciliation}
           />
         )}
 
@@ -3803,6 +3896,12 @@ export const LeadershipPortalView: React.FC<LeadershipPortalViewProps> = ({
                                       Stake-Wide
                                     </span>
                                   )}
+                                  {(r === 'ysa_leader' || r === 'stake_clerk') &&
+                                    u.canMergeDuplicateParticipants && (
+                                      <span className="ml-1 px-1 py-0.2 rounded bg-emerald-500/30 text-emerald-300 font-bold text-[9px] border border-emerald-500/40">
+                                        Merge Auth
+                                      </span>
+                                    )}
                                   {isSystemAdmin && r === 'ysa_leader' && (
                                     <button
                                       type="button"
@@ -3824,6 +3923,40 @@ export const LeadershipPortalView: React.FC<LeadershipPortalViewProps> = ({
                                       className="text-indigo-300 hover:text-indigo-200 text-[9px] underline ml-1 cursor-pointer"
                                     >
                                       {u.isStakeWideAuthorized ? 'unset-stake' : 'set-stake-wide'}
+                                    </button>
+                                  )}
+                                  {isSystemAdmin && (r === 'ysa_leader' || r === 'stake_clerk') && (
+                                    <button
+                                      type="button"
+                                      title={
+                                        u.canMergeDuplicateParticipants
+                                          ? 'Revoke duplicate participant merge permission'
+                                          : 'Authorize duplicate participant merge permission'
+                                      }
+                                      onClick={async () => {
+                                        try {
+                                          await adminService.setParticipantMergeAuthorization(
+                                            u.id,
+                                            r,
+                                            !u.canMergeDuplicateParticipants
+                                          )
+                                          await loadCurrentSubpathData()
+                                          setStatusMsg({
+                                            type: 'success',
+                                            text: u.canMergeDuplicateParticipants
+                                              ? `Revoked duplicate participant merge authorization from ${u.fullName}.`
+                                              : `Authorized ${u.fullName} (${r}) to execute duplicate participant merges.`
+                                          })
+                                        } catch (err: any) {
+                                          setStatusMsg({
+                                            type: 'error',
+                                            text: err?.message || 'Failed to update participant merge authorization'
+                                          })
+                                        }
+                                      }}
+                                      className="text-emerald-300 hover:text-emerald-200 text-[9px] underline ml-1 cursor-pointer"
+                                    >
+                                      {u.canMergeDuplicateParticipants ? 'unset-merge' : 'set-merge'}
                                     </button>
                                   )}
                                   {isSystemAdmin && r === 'stake_presidency' && (

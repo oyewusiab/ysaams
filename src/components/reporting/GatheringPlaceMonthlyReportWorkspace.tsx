@@ -20,7 +20,11 @@ import {
   ShieldCheck,
   AlertTriangle,
   UserCheck,
-  Send
+  Send,
+  Archive,
+  History,
+  Trash2,
+  GitCompare
 } from 'lucide-react'
 import { useAuth } from '../../context/AuthContext'
 import { getLagosParts } from '../../lib/timezone'
@@ -46,10 +50,17 @@ import {
 } from '../../services/gatheringPlaceReportService'
 import { attendanceAdjustmentService } from '../../services/attendanceAdjustmentService'
 import { attendanceCorrectionService } from '../../services/attendanceCorrectionService'
+import { participantDuplicateService } from '../../services/participantDuplicateService'
 import { GatheringPlaceReportDocument } from './GatheringPlaceReportDocument'
 import { SignatureManagementModal } from './SignatureManagementModal'
 import { AttendanceAdjustmentModal } from './AttendanceAdjustmentModal'
 import { AttendanceCorrectionModal } from './AttendanceCorrectionModal'
+import { ReportEditModal } from './ReportEditModal'
+import {
+  ReportLifecycleActionModal,
+  ReportLifecycleActionMode
+} from './ReportLifecycleActionModal'
+import { ReportVersionHistoryModal } from './ReportVersionHistoryModal'
 import { exportToCsvAdvanced, exportToXlsxAdvanced, triggerPrintReport } from '../../lib/exportUtils'
 
 interface GatheringPlaceMonthlyReportWorkspaceProps {
@@ -61,6 +72,7 @@ interface GatheringPlaceMonthlyReportWorkspaceProps {
   members?: MemberRecord[]
   usersList?: UserProfile[]
   initialTab?: 'workspace' | 'history' | 'adjustments'
+  onNavigateToReconciliation?: (opts?: { searchQuery?: string; selectedKeys?: string[] }) => void
 }
 
 const MONTH_NAMES = [
@@ -88,7 +100,8 @@ export const GatheringPlaceMonthlyReportWorkspace: React.FC<
   sessionVisitors = [],
   members = [],
   usersList = [],
-  initialTab = 'workspace'
+  initialTab = 'workspace',
+  onNavigateToReconciliation
 }) => {
   const {
     user,
@@ -97,11 +110,14 @@ export const GatheringPlaceMonthlyReportWorkspace: React.FC<
     assignedUnitIds,
     reportUnitFilter,
     canGenerateGatheringPlaceReport,
+    canManageGatheringPlaceReports,
     canApproveGatheringPlaceReport,
     canInitiateAttendanceAdjustment,
     canApproveAttendanceAdjustment,
     canInitiateAttendanceCorrection,
-    canOverrideAttendanceCorrection
+    canOverrideAttendanceCorrection,
+    canIdentifyDuplicateParticipants,
+    duplicateReconciliationUnitFilter
   } = useAuth()
 
   // Authorized Approver Check: strictly system_admin or verified Stake President (never ysa_leader)
@@ -181,6 +197,15 @@ export const GatheringPlaceMonthlyReportWorkspace: React.FC<
     useState<GatheringPlaceMonthlyReport | null>(null)
   const [viewUnitFilter, setViewUnitFilter] = useState<string | null>(null) // null = all stake
   const [activeTab, setActiveTab] = useState<'workspace' | 'history' | 'adjustments'>(initialTab)
+  const [historyFilter, setHistoryFilter] = useState<'active' | 'archived' | 'withdrawn' | 'all'>('active')
+  const [editModalReport, setEditModalReport] = useState<GatheringPlaceMonthlyReport | null>(null)
+  const [lifecycleModalState, setLifecycleModalState] = useState<{
+    mode: ReportLifecycleActionMode
+    report: GatheringPlaceMonthlyReport
+  } | null>(null)
+  const [versionHistoryReport, setVersionHistoryReport] =
+    useState<GatheringPlaceMonthlyReport | null>(null)
+  const [acknowledgePreflightDuplicates, setAcknowledgePreflightDuplicates] = useState(false)
 
   useEffect(() => {
     if (initialTab) {
@@ -611,6 +636,59 @@ export const GatheringPlaceMonthlyReportWorkspace: React.FC<
     selectedLeaderId
   ])
 
+  const preflightDuplicates = useMemo(() => {
+    if (selectedUnitIds.length === 0) return []
+    const effectiveUnits =
+      duplicateReconciliationUnitFilter !== null
+        ? selectedUnitIds.filter((uid) => duplicateReconciliationUnitFilter.includes(uid))
+        : selectedUnitIds
+
+    if (effectiveUnits.length === 0) return []
+
+    const summaries = participantDuplicateService.buildParticipantIdentitySummaries({
+      members,
+      attendanceRecords: liveAttendanceRecords,
+      sessionVisitors: liveSessionVisitors,
+      sessions: liveSessions,
+      units
+    })
+
+    return participantDuplicateService.detectDuplicateParticipants({
+      participants: summaries,
+      unitScopeIds: effectiveUnits
+    })
+  }, [
+    selectedUnitIds,
+    duplicateReconciliationUnitFilter,
+    members,
+    liveAttendanceRecords,
+    liveSessionVisitors,
+    liveSessions,
+    units
+  ])
+
+  useEffect(() => {
+    setAcknowledgePreflightDuplicates(false)
+  }, [selectedYear, selectedMonth, selectedUnitIds])
+
+  const filteredReportsList = useMemo(() => {
+    return reportsList.filter((rep) => {
+      if (rep.status === 'withdrawn' && !canManageGatheringPlaceReports) {
+        return false
+      }
+      if (historyFilter === 'active') {
+        return rep.status !== 'archived' && rep.status !== 'withdrawn'
+      }
+      if (historyFilter === 'archived') {
+        return rep.status === 'archived'
+      }
+      if (historyFilter === 'withdrawn') {
+        return rep.status === 'withdrawn' && canManageGatheringPlaceReports
+      }
+      return true
+    })
+  }, [reportsList, historyFilter, canManageGatheringPlaceReports])
+
   // Handle Generate Report
   const handleGenerateReport = async () => {
     if (!user) return
@@ -622,7 +700,34 @@ export const GatheringPlaceMonthlyReportWorkspace: React.FC<
       return
     }
 
+    if (preflightDuplicates.length > 0 && !acknowledgePreflightDuplicates) {
+      setFeedbackMessage({
+        type: 'error',
+        text: `${preflightDuplicates.length} unresolved potential duplicate participant pair(s) detected in the selected units/period. Inspect & reconcile duplicates or check the acknowledgment confirmation before generating.`
+      })
+      return
+    }
+
     setFeedbackMessage(null)
+    const unresolvedDuplicateWarning =
+      preflightDuplicates.length > 0
+        ? {
+            candidateCount: preflightDuplicates.length,
+            highConfidenceCount: preflightDuplicates.filter(
+              (d) => d.confidenceLevel === 'high'
+            ).length,
+            acknowledgedBy: user.id,
+            acknowledgedAt: new Date().toISOString(),
+            acknowledgedNote:
+              'Confirmed by report generator while unresolved duplicate suggestions remained open; records were not auto-merged.',
+            samplePairs: preflightDuplicates.slice(0, 5).map((d) => ({
+              fingerprint: d.fingerprint,
+              names: d.participants.map((p) => p.fullName),
+              confidenceLevel: d.confidenceLevel
+            }))
+          }
+        : null
+
     const reportSnapshot = gatheringPlaceReportService.buildReportSnapshot({
       year: selectedYear,
       month: selectedMonth,
@@ -635,7 +740,8 @@ export const GatheringPlaceMonthlyReportWorkspace: React.FC<
       members,
       criteria: currentCriteria,
       selectedLeader: resolvedLeaderSnapshot,
-      generatedBy: user
+      generatedBy: user,
+      unresolvedDuplicateWarning
     })
 
     try {
@@ -1566,6 +1672,61 @@ export const GatheringPlaceMonthlyReportWorkspace: React.FC<
               </div>
             </div>
 
+            {/* Section 3.7 Pre-Flight Duplicate Participant Warning (Never Auto-Merges) */}
+            {preflightDuplicates.length > 0 && (
+              <div className="p-4 rounded-xl bg-amber-950/50 border-2 border-amber-500/60 space-y-2.5 text-xs text-amber-100">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <div className="flex items-start gap-2.5">
+                    <AlertTriangle className="w-4 h-4 text-amber-400 flex-shrink-0 mt-0.5" />
+                    <div>
+                      <div className="font-bold text-amber-200">
+                        Pre-Flight Duplicate Check: {preflightDuplicates.length} Unresolved Potential Duplicate Pair(s)
+                      </div>
+                      <p className="text-[11px] text-amber-200/90 mt-0.5">
+                        Attendance figures for the same young adult may be split across multiple profiles. Records are{' '}
+                        <strong>never merged automatically</strong>.
+                      </p>
+                      <ul className="list-disc ml-4 mt-1 text-[11px] text-amber-300/90">
+                        {preflightDuplicates.slice(0, 3).map((d) => (
+                          <li key={d.fingerprint}>
+                            {d.participants.map((p) => p.fullName).join(' vs ')} ({d.confidenceLevel}{' '}
+                            suggestion, {d.confidenceScore}%)
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  </div>
+                  {canIdentifyDuplicateParticipants && onNavigateToReconciliation && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onNavigateToReconciliation({
+                          searchQuery: preflightDuplicates[0]?.participants[0]?.fullName
+                        })
+                      }
+                      className="px-3.5 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs flex items-center gap-1.5 flex-shrink-0 cursor-pointer"
+                    >
+                      <GitCompare className="w-3.5 h-3.5" />
+                      <span>Inspect &amp; Reconcile Duplicates</span>
+                    </button>
+                  )}
+                </div>
+
+                <label className="flex items-start gap-2 pt-2 border-t border-amber-500/30 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={acknowledgePreflightDuplicates}
+                    onChange={(e) => setAcknowledgePreflightDuplicates(e.target.checked)}
+                    className="mt-0.5 rounded border-amber-500 bg-slate-950 text-amber-500"
+                  />
+                  <span className="text-[11px] text-amber-100">
+                    I acknowledge these unresolved duplicate suggestions and want to generate this
+                    report without silently merging records (audit warning will be attached to the report).
+                  </span>
+                </label>
+              </div>
+            )}
+
             {/* Expected Visits Dynamic Calculation Banner */}
             <div className="bg-gradient-to-r from-amber-950/60 to-slate-900 border-2 border-amber-500/40 rounded-xl p-4 flex flex-col sm:flex-row justify-between items-center gap-3">
               <div>
@@ -1627,13 +1788,17 @@ export const GatheringPlaceMonthlyReportWorkspace: React.FC<
 
               {/* Document Toolbar & Approval Lifecycle */}
               <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 flex flex-col md:flex-row justify-between items-center gap-4">
-                <div className="flex items-center space-x-3">
+                <div className="flex flex-wrap items-center gap-2.5">
                   <span
                     className={`px-3 py-1 rounded-full text-xs font-extrabold uppercase border ${
                       activeReport.status === 'approved'
                         ? 'bg-emerald-950/80 border-emerald-500 text-emerald-300'
                         : activeReport.status === 'disapproved'
                         ? 'bg-red-950/80 border-red-500 text-red-300'
+                        : activeReport.status === 'withdrawn'
+                        ? 'bg-rose-950/80 border-rose-500 text-rose-300'
+                        : activeReport.status === 'archived'
+                        ? 'bg-slate-800 border-slate-500 text-slate-300'
                         : activeReport.status === 'correction_requested'
                         ? 'bg-amber-950/80 border-amber-500 text-amber-300'
                         : 'bg-blue-950/80 border-blue-500 text-blue-300'
@@ -1644,6 +1809,11 @@ export const GatheringPlaceMonthlyReportWorkspace: React.FC<
                   <span className="text-xs text-slate-400">
                     Version: <strong className="text-white">v{activeReport.version}</strong>
                   </span>
+                  {activeReport.parentReportId && (
+                    <span className="px-2 py-0.5 rounded bg-indigo-950 border border-indigo-700 text-indigo-300 text-[10px] font-bold">
+                      Revision
+                    </span>
+                  )}
                 </div>
 
                 {/* Unit Selector Filter for Preview */}
@@ -1666,9 +1836,80 @@ export const GatheringPlaceMonthlyReportWorkspace: React.FC<
                 </div>
 
                 {/* Action Buttons */}
-                <div className="flex items-center space-x-2">
-                  {/* Approval Actions (Admin or verified Stake President) */}
-                  {canApprove && activeReport.status !== 'approved' && (
+                <div className="flex flex-wrap items-center gap-2">
+                  {/* Post-Generation Management Actions (system_admin & stake_presidency only) */}
+                  {canManageGatheringPlaceReports && (
+                    <div className="flex flex-wrap items-center gap-1.5 pr-2 border-r border-slate-800">
+                      {activeReport.status !== 'archived' &&
+                        activeReport.status !== 'withdrawn' && (
+                          <button
+                            type="button"
+                            onClick={() => setEditModalReport(activeReport)}
+                            className="px-2.5 py-1.5 bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg text-xs font-bold transition flex items-center space-x-1 cursor-pointer"
+                          >
+                            <Edit3 className="w-3.5 h-3.5" />
+                            <span>
+                              {activeReport.status === 'approved' ? 'Revise (New Version)' : 'Edit Report'}
+                            </span>
+                          </button>
+                        )}
+                      {activeReport.status !== 'archived' &&
+                        activeReport.status !== 'withdrawn' && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setLifecycleModalState({ mode: 'archive', report: activeReport })
+                            }
+                            className="px-2.5 py-1.5 bg-slate-800 hover:bg-slate-700 text-amber-300 border border-slate-700 rounded-lg text-xs font-semibold transition flex items-center space-x-1 cursor-pointer"
+                          >
+                            <Archive className="w-3.5 h-3.5" />
+                            <span>Archive</span>
+                          </button>
+                        )}
+                      {(activeReport.status === 'archived' ||
+                        activeReport.status === 'withdrawn') && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setLifecycleModalState({ mode: 'restore', report: activeReport })
+                          }
+                          className="px-2.5 py-1.5 bg-emerald-700 hover:bg-emerald-600 text-white rounded-lg text-xs font-bold transition flex items-center space-x-1 cursor-pointer"
+                        >
+                          <RotateCcw className="w-3.5 h-3.5" />
+                          <span>Restore</span>
+                        </button>
+                      )}
+                      {activeReport.status !== 'withdrawn' && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setLifecycleModalState({ mode: 'withdraw', report: activeReport })
+                          }
+                          className="px-2.5 py-1.5 bg-rose-950/80 hover:bg-rose-900 text-rose-300 border border-rose-700/60 rounded-lg text-xs font-semibold transition flex items-center space-x-1 cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          <span>Withdraw</span>
+                        </button>
+                      )}
+                    </div>
+                  )}
+
+                  {(canManageGatheringPlaceReports || canGenerateGatheringPlaceReport) && (
+                    <button
+                      type="button"
+                      onClick={() => setVersionHistoryReport(activeReport)}
+                      className="px-2.5 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 rounded-lg text-xs font-semibold transition flex items-center space-x-1 cursor-pointer"
+                    >
+                      <History className="w-3.5 h-3.5" />
+                      <span>Version History</span>
+                    </button>
+                  )}
+
+                  {/* Approval Actions (Admin or verified Stake President ONLY; never counselors) */}
+                  {canApprove &&
+                    activeReport.status !== 'approved' &&
+                    activeReport.status !== 'archived' &&
+                    activeReport.status !== 'withdrawn' && (
                     <div className="flex items-center space-x-2">
                       <button
                         type="button"
@@ -1739,6 +1980,34 @@ export const GatheringPlaceMonthlyReportWorkspace: React.FC<
                 </div>
               </div>
 
+              {/* Notice Banners for Lifecycle & Unapproved Report States */}
+              {activeReport.status === 'archived' && (
+                <div className="p-3 bg-slate-800/80 border border-slate-600 rounded-xl flex items-center justify-between gap-3 text-xs text-slate-200">
+                  <div>
+                    <strong>Archived Historical Snapshot:</strong> Preserved with all participant rows,
+                    signatures, and versions (Reason: {activeReport.archiveReason || 'Archived'}).
+                  </div>
+                </div>
+              )}
+
+              {activeReport.status === 'withdrawn' && (
+                <div className="p-3 bg-rose-950/60 border border-rose-700 rounded-xl flex items-center justify-between gap-3 text-xs text-rose-200">
+                  <div>
+                    <strong>Withdrawn / Soft-Deleted Report:</strong> Excluded from unit-leader distribution
+                    while preserving historical evidence and audit records (Reason:{' '}
+                    {activeReport.withdrawalReason || 'Withdrawn'}).
+                  </div>
+                </div>
+              )}
+
+              {activeReport.unresolvedDuplicateWarning && (
+                <div className="p-3 bg-amber-950/35 border border-amber-700/50 rounded-xl text-xs text-amber-200">
+                  <strong>Audit Note (Section 3.7):</strong> Generated with{' '}
+                  {activeReport.unresolvedDuplicateWarning.candidateCount} unresolved duplicate suggestion(s)
+                  explicitly acknowledged without silent merging.
+                </div>
+              )}
+
               {/* Notice Banners for Unapproved Report States */}
               {activeReport.status === 'generated_pending_approval' && (
                 <div className="p-3 bg-amber-950/40 border border-amber-800/80 rounded-xl flex items-center space-x-3 text-xs text-amber-300">
@@ -1806,19 +2075,56 @@ export const GatheringPlaceMonthlyReportWorkspace: React.FC<
       {/* Main Tab 2: Past Reports History & Distribution List */}
       {activeTab === 'history' && (
         <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 shadow-xl space-y-4">
-          <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 pb-3">
             <h3 className="text-sm font-bold text-white flex items-center space-x-2">
               <Clock className="w-4 h-4 text-emerald-400" />
-              <span>Gathering Place Monthly Reports Register & Distribution</span>
+              <span>Gathering Place Monthly Reports Register &amp; Distribution</span>
             </h3>
-            <span className="text-xs text-slate-400">
-              Total Reports: {reportsList.length}
-            </span>
+            <div className="flex flex-wrap items-center gap-1.5 text-xs">
+              {(['active', 'archived'] as const).map((tabKey) => (
+                <button
+                  key={tabKey}
+                  type="button"
+                  onClick={() => setHistoryFilter(tabKey)}
+                  className={`px-3 py-1 rounded-lg font-semibold capitalize cursor-pointer ${
+                    historyFilter === tabKey
+                      ? 'bg-emerald-600 text-white'
+                      : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                  }`}
+                >
+                  {tabKey}
+                </button>
+              ))}
+              {canManageGatheringPlaceReports && (
+                <button
+                  type="button"
+                  onClick={() => setHistoryFilter('withdrawn')}
+                  className={`px-3 py-1 rounded-lg font-semibold cursor-pointer ${
+                    historyFilter === 'withdrawn'
+                      ? 'bg-rose-600 text-white'
+                      : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                  }`}
+                >
+                  Withdrawn
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setHistoryFilter('all')}
+                className={`px-3 py-1 rounded-lg font-semibold cursor-pointer ${
+                  historyFilter === 'all'
+                    ? 'bg-indigo-600 text-white'
+                    : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                }`}
+              >
+                All ({reportsList.length})
+              </button>
+            </div>
           </div>
 
-          {reportsList.length === 0 ? (
+          {filteredReportsList.length === 0 ? (
             <div className="p-8 text-center text-slate-500 text-xs italic">
-              No Gathering Place monthly reports generated yet.
+              No Gathering Place monthly reports matched the selected filter ({historyFilter}).
             </div>
           ) : (
             <div className="overflow-x-auto">
@@ -1835,13 +2141,23 @@ export const GatheringPlaceMonthlyReportWorkspace: React.FC<
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-800">
-                  {reportsList.map((rep) => (
+                  {filteredReportsList.map((rep) => {
+                    const loadFull = async () => {
+                      if (!user) return null
+                      return await gatheringPlaceReportService.getReportById(rep.id, user)
+                    }
+                    return (
                     <tr
                       key={rep.id}
                       className="hover:bg-slate-800/50 transition text-slate-200"
                     >
                       <td className="p-3 font-semibold text-white">
-                        {rep.reportTitle}
+                        <div>{rep.reportTitle}</div>
+                        {rep.hasPendingRevision && rep.status === 'approved' && (
+                          <span className="inline-block mt-0.5 px-1.5 py-0.5 rounded bg-amber-950 border border-amber-700 text-amber-300 text-[9px] font-bold">
+                            Revision Recommended
+                          </span>
+                        )}
                       </td>
                       <td className="p-3 text-slate-400">
                         {rep.monthName} {rep.reportingYear}
@@ -1853,6 +2169,10 @@ export const GatheringPlaceMonthlyReportWorkspace: React.FC<
                               ? 'bg-emerald-950 border-emerald-600 text-emerald-300'
                               : rep.status === 'disapproved'
                               ? 'bg-red-950 border-red-600 text-red-300'
+                              : rep.status === 'withdrawn'
+                              ? 'bg-rose-950 border-rose-600 text-rose-300'
+                              : rep.status === 'archived'
+                              ? 'bg-slate-800 border-slate-600 text-slate-300'
                               : 'bg-amber-950 border-amber-600 text-amber-300'
                           }`}
                         >
@@ -1869,40 +2189,100 @@ export const GatheringPlaceMonthlyReportWorkspace: React.FC<
                         v{rep.version}
                       </td>
                       <td className="p-3 text-right">
-                        <button
-                          type="button"
-                          onClick={async () => {
-                            if (!user) return
-                            const full =
-                              await gatheringPlaceReportService.getReportById(
-                                rep.id,
-                                user
-                              )
-                            if (full) {
-                              setActiveReport(full)
-                              setSelectedYear(full.reportingYear)
-                              setSelectedMonth(full.reportingMonth)
-                              setMinimumVisitThreshold(full.minimumVisitThreshold)
-                              setSelectedUnitIds(full.unitIds || [])
-                              if (full.filterCriteria?.selectedActivityIds) {
-                                setSelectedActivityIds(full.filterCriteria.selectedActivityIds)
+                        <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              const full = await loadFull()
+                              if (full) {
+                                setActiveReport(full)
+                                setSelectedYear(full.reportingYear)
+                                setSelectedMonth(full.reportingMonth)
+                                setMinimumVisitThreshold(full.minimumVisitThreshold)
+                                setSelectedUnitIds(full.unitIds || [])
+                                if (full.filterCriteria?.selectedActivityIds) {
+                                  setSelectedActivityIds(full.filterCriteria.selectedActivityIds)
+                                }
+                                if (full.filterCriteria?.selectedClassesByActivity) {
+                                  setSelectedClassesByActivity(full.filterCriteria.selectedClassesByActivity)
+                                }
+                                if (full.leaderSnapshot?.userId) {
+                                  setSelectedLeaderId(full.leaderSnapshot.userId)
+                                }
+                                setActiveTab('workspace')
                               }
-                              if (full.filterCriteria?.selectedClassesByActivity) {
-                                setSelectedClassesByActivity(full.filterCriteria.selectedClassesByActivity)
-                              }
-                              if (full.leaderSnapshot?.userId) {
-                                setSelectedLeaderId(full.leaderSnapshot.userId)
-                              }
-                              setActiveTab('workspace')
-                            }
-                          }}
-                          className="px-3 py-1 bg-slate-800 hover:bg-slate-700 text-emerald-300 rounded-lg text-xs font-semibold transition"
-                        >
-                          View & Review
-                        </button>
+                            }}
+                            className="px-2.5 py-1 bg-slate-800 hover:bg-slate-700 text-emerald-300 rounded-lg text-xs font-semibold transition cursor-pointer"
+                          >
+                            View
+                          </button>
+
+                          {(canManageGatheringPlaceReports || canGenerateGatheringPlaceReport) && (
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                const full = await loadFull()
+                                setVersionHistoryReport(full || rep)
+                              }}
+                              className="px-2.5 py-1 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-lg text-xs font-semibold transition cursor-pointer"
+                            >
+                              History
+                            </button>
+                          )}
+
+                          {canManageGatheringPlaceReports && (
+                            <>
+                              {rep.status !== 'archived' && rep.status !== 'withdrawn' && (
+                                <button
+                                  type="button"
+                                  onClick={async () => {
+                                    const full = await loadFull()
+                                    setEditModalReport(full || rep)
+                                  }}
+                                  className="px-2.5 py-1 bg-indigo-950 hover:bg-indigo-900 border border-indigo-700 text-indigo-200 rounded-lg text-xs font-semibold transition cursor-pointer"
+                                >
+                                  {rep.status === 'approved' ? 'Revise' : 'Edit'}
+                                </button>
+                              )}
+                              {rep.status !== 'archived' && rep.status !== 'withdrawn' && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setLifecycleModalState({ mode: 'archive', report: rep })
+                                  }
+                                  className="px-2.5 py-1 bg-slate-800 hover:bg-slate-700 text-amber-300 rounded-lg text-xs font-semibold transition cursor-pointer"
+                                >
+                                  Archive
+                                </button>
+                              )}
+                              {(rep.status === 'archived' || rep.status === 'withdrawn') && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setLifecycleModalState({ mode: 'restore', report: rep })
+                                  }
+                                  className="px-2.5 py-1 bg-emerald-950 hover:bg-emerald-900 border border-emerald-700 text-emerald-300 rounded-lg text-xs font-semibold transition cursor-pointer"
+                                >
+                                  Restore
+                                </button>
+                              )}
+                              {rep.status !== 'withdrawn' && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setLifecycleModalState({ mode: 'withdraw', report: rep })
+                                  }
+                                  className="px-2.5 py-1 bg-rose-950 hover:bg-rose-900 border border-rose-700 text-rose-300 rounded-lg text-xs font-semibold transition cursor-pointer"
+                                >
+                                  Withdraw
+                                </button>
+                              )}
+                            </>
+                          )}
+                        </div>
                       </td>
                     </tr>
-                  ))}
+                  )})}
                 </tbody>
               </table>
             </div>
@@ -2389,6 +2769,81 @@ export const GatheringPlaceMonthlyReportWorkspace: React.FC<
             </div>
           )}
         </div>
+      )}
+
+      {/* Post-Generation Report Management Modals (Native <dialog>) */}
+      {user && (
+        <>
+          <ReportEditModal
+            isOpen={Boolean(editModalReport)}
+            report={editModalReport}
+            units={units}
+            activities={activities}
+            members={members}
+            signatures={signatures}
+            caller={user}
+            onClose={() => setEditModalReport(null)}
+            onOpenReconciliation={() => {
+              setEditModalReport(null)
+              if (onNavigateToReconciliation) {
+                onNavigateToReconciliation()
+              }
+            }}
+            onSaved={async (res, revisedSnapshot) => {
+              setEditModalReport(null)
+              const refreshed = await gatheringPlaceReportService.getReportById(
+                res.reportId,
+                user
+              )
+              setActiveReport(refreshed || { ...revisedSnapshot, id: res.reportId, status: res.status, version: res.version })
+              setActiveTab('workspace')
+              loadSignaturesAndReports()
+              setFeedbackMessage({
+                type: 'success',
+                text:
+                  res.mode === 'new_version'
+                    ? `Immutable approved report preserved. Created new Pending Approval version v${res.version} linked to prior snapshot.`
+                    : `Report v${res.version} updated cleanly using validated attendance records.`
+              })
+            }}
+          />
+
+          <ReportLifecycleActionModal
+            isOpen={Boolean(lifecycleModalState)}
+            mode={lifecycleModalState?.mode || null}
+            report={lifecycleModalState?.report || null}
+            caller={user}
+            onClose={() => setLifecycleModalState(null)}
+            onCompleted={async (res) => {
+              const prevMode = lifecycleModalState?.mode
+              setLifecycleModalState(null)
+              if (activeReport && activeReport.id === res.reportId) {
+                const refreshed = await gatheringPlaceReportService.getReportById(
+                  res.reportId,
+                  user
+                )
+                if (refreshed) setActiveReport(refreshed)
+              }
+              loadSignaturesAndReports()
+              setFeedbackMessage({
+                type: 'success',
+                text: `Report ${prevMode === 'archive' ? 'archived' : prevMode === 'restore' ? 'restored' : 'withdrawn'} safely (${res.status}) with full historical evidence preserved.`
+              })
+            }}
+          />
+
+          <ReportVersionHistoryModal
+            isOpen={Boolean(versionHistoryReport)}
+            report={versionHistoryReport}
+            caller={user}
+            onClose={() => setVersionHistoryReport(null)}
+            onLoadVersion={(vRep) => {
+              setVersionHistoryReport(null)
+              setActiveReport(vRep)
+              setActiveTab('workspace')
+            }}
+          />
+        </>
       )}
     </div>
   )

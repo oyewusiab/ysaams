@@ -19,7 +19,13 @@ import {
   GatheringPlaceReportItem,
   GatheringPlaceReportFilterCriteria,
   GatheringPlaceReportLeaderSnapshot,
-  StakeLeaderSignature
+  StakeLeaderSignature,
+  ReportVersionChainResult,
+  ReportVersionDiffSummary,
+  ReportVersionDiffItemChange,
+  EditGatheringPlaceReportResult,
+  ReportLifecycleActionResult,
+  UnresolvedDuplicateWarningSnapshot
 } from '../types/database'
 
 export interface CalculateExpectedVisitsParams {
@@ -252,11 +258,23 @@ export function calculateParticipantVisits(
         return
       }
 
+      const recordClasses = Array.from(
+        new Set(
+          [
+            rec.selectedClass,
+            ...(Array.isArray(rec.additionalClasses) ? rec.additionalClasses : [])
+          ]
+            .filter((cls): cls is string => Boolean(cls && cls.trim()))
+            .map((cls) => cls.trim())
+        )
+      )
+
       // Check class filtering if configured for this activity
       const selectedClasses = selectedClassesByActivity[session.activityId]
       if (selectedClasses && selectedClasses.length > 0 && !selectedClasses.includes('all')) {
-        const selClassLower = (rec.selectedClass || '').trim().toLowerCase()
-        const match = selectedClasses.some((c) => c.trim().toLowerCase() === selClassLower)
+        const match = recordClasses.some((cls) =>
+          selectedClasses.some((c) => c.trim().toLowerCase() === cls.toLowerCase())
+        )
         if (!match) return
       }
 
@@ -287,9 +305,9 @@ export function calculateParticipantVisits(
       // Add session ID to ensure distinct occurrence count
       agg.attendedSessionIds.add(session.id)
 
-      // Add class/group display label
-      if (rec.selectedClass && rec.selectedClass.trim()) {
-        agg.attendedClasses.add(rec.selectedClass.trim())
+      // Add class/group display label (including consolidated multi-class associations)
+      if (recordClasses.length > 0) {
+        recordClasses.forEach((cls) => agg.attendedClasses.add(cls))
       } else if (session.activityTitle && session.activityTitle.trim()) {
         agg.attendedClasses.add(session.activityTitle.trim())
       }
@@ -533,6 +551,236 @@ export function calculateAttendanceDistribution(params: {
   }
 }
 
+export function resolveReportManagementAccess(caller: UserProfile): {
+  canManage: boolean
+  canApprove: boolean
+} {
+  const isAdmin = caller.roles.includes('system_admin')
+  const isPresidency = caller.roles.includes('stake_presidency')
+  const isPresident = isPresidency && Boolean(caller.isStakePresident)
+
+  return {
+    canManage: isAdmin || isPresidency,
+    canApprove: isAdmin || isPresident
+  }
+}
+
+export function mapReportRow(
+  r: any,
+  items?: GatheringPlaceReportItem[]
+): GatheringPlaceMonthlyReport {
+  return {
+    id: r.id,
+    reportTitle: r.report_title || r.reportTitle,
+    reportingYear: r.reporting_year ?? r.reportingYear,
+    reportingMonth: r.reporting_month ?? r.reportingMonth,
+    monthName: r.month_name || r.monthName,
+    status: r.status,
+    previousStatus: r.previous_status ?? r.previousStatus ?? null,
+    version: r.version ?? 1,
+    parentReportId: r.parent_report_id ?? r.parentReportId ?? null,
+    expectedVisitsPerYa: r.expected_visits_per_ya ?? r.expectedVisitsPerYa ?? 0,
+    totalEligibleOccurrences: r.total_eligible_occurrences ?? r.totalEligibleOccurrences ?? 0,
+    minimumVisitThreshold: r.minimum_visit_threshold ?? r.minimumVisitThreshold ?? 0,
+    filterCriteria: r.filter_criteria ?? r.filterCriteria,
+    leaderSnapshot: r.leader_snapshot ?? r.leaderSnapshot,
+    summaryMetrics: r.summary_metrics ?? r.summaryMetrics,
+    unitIds: r.unit_ids ?? r.unitIds ?? [],
+    generatedBy: r.generated_by ?? r.generatedBy,
+    generatedByName: r.generated_by_name ?? r.generatedByName,
+    generatedAt: r.generated_at ?? r.generatedAt,
+    approvedBy: r.approved_by ?? r.approvedBy ?? null,
+    approvedByName: r.approved_by_name ?? r.approvedByName ?? null,
+    approvedAt: r.approved_at ?? r.approvedAt ?? null,
+    approvalNote: r.approval_note ?? r.approvalNote ?? null,
+    disapprovedBy: r.disapproved_by ?? r.disapprovedBy ?? null,
+    disapprovedByName: r.disapproved_by_name ?? r.disapprovedByName ?? null,
+    disapprovedAt: r.disapproved_at ?? r.disapprovedAt ?? null,
+    disapprovalReason: r.disapproval_reason ?? r.disapprovalReason ?? null,
+    correctionRequestedBy: r.correction_requested_by ?? r.correctionRequestedBy ?? null,
+    correctionRequestedByName: r.correction_requested_by_name ?? r.correctionRequestedByName ?? null,
+    correctionRequestedAt: r.correction_requested_at ?? r.correctionRequestedAt ?? null,
+    correctionComment: r.correction_comment ?? r.correctionComment ?? null,
+    hasPendingRevision: Boolean(r.has_pending_revision ?? r.hasPendingRevision),
+    revisionTriggerReason: r.revision_trigger_reason ?? r.revisionTriggerReason ?? null,
+    revisionReason: r.revision_reason ?? r.revisionReason ?? null,
+    archivedBy: r.archived_by ?? r.archivedBy ?? null,
+    archivedByName: r.archived_by_name ?? r.archivedByName ?? null,
+    archivedAt: r.archived_at ?? r.archivedAt ?? null,
+    archiveReason: r.archive_reason ?? r.archiveReason ?? null,
+    restoredBy: r.restored_by ?? r.restoredBy ?? null,
+    restoredByName: r.restored_by_name ?? r.restoredByName ?? null,
+    restoredAt: r.restored_at ?? r.restoredAt ?? null,
+    restoreReason: r.restore_reason ?? r.restoreReason ?? null,
+    withdrawnBy: r.withdrawn_by ?? r.withdrawnBy ?? null,
+    withdrawnByName: r.withdrawn_by_name ?? r.withdrawnByName ?? null,
+    withdrawnByRole: r.withdrawn_by_role ?? r.withdrawnByRole ?? null,
+    withdrawnAt: r.withdrawn_at ?? r.withdrawnAt ?? null,
+    withdrawalReason: r.withdrawal_reason ?? r.withdrawalReason ?? null,
+    lastModifiedBy: r.last_modified_by ?? r.lastModifiedBy ?? null,
+    unresolvedDuplicateWarning:
+      r.unresolved_duplicate_warning ?? r.unresolvedDuplicateWarning ?? null,
+    signatoryRole: r.signatory_role ?? r.signatoryRole ?? null,
+    signedAt: r.signed_at ?? r.signedAt ?? null,
+    createdAt: r.created_at ?? r.createdAt,
+    updatedAt: r.updated_at ?? r.updatedAt,
+    ...(items !== undefined ? { items } : {})
+  }
+}
+
+export function compareReportVersions(
+  baseReport: GatheringPlaceMonthlyReport,
+  targetReport: GatheringPlaceMonthlyReport
+): ReportVersionDiffSummary {
+  const changedFields: ReportVersionDiffSummary['changedFields'] = []
+
+  if (baseReport.reportTitle !== targetReport.reportTitle) {
+    changedFields.push({
+      field: 'reportTitle',
+      label: 'Report Title',
+      before: baseReport.reportTitle,
+      after: targetReport.reportTitle
+    })
+  }
+  const basePeriod = `${baseReport.monthName} ${baseReport.reportingYear}`
+  const targetPeriod = `${targetReport.monthName} ${targetReport.reportingYear}`
+  if (basePeriod !== targetPeriod) {
+    changedFields.push({
+      field: 'reportingPeriod',
+      label: 'Reporting Month & Year',
+      before: basePeriod,
+      after: targetPeriod
+    })
+  }
+  if (baseReport.minimumVisitThreshold !== targetReport.minimumVisitThreshold) {
+    changedFields.push({
+      field: 'minimumVisitThreshold',
+      label: 'Minimum Visit Threshold',
+      before: String(baseReport.minimumVisitThreshold),
+      after: String(targetReport.minimumVisitThreshold)
+    })
+  }
+  if (baseReport.expectedVisitsPerYa !== targetReport.expectedVisitsPerYa) {
+    changedFields.push({
+      field: 'expectedVisitsPerYa',
+      label: 'Expected Visits',
+      before: String(baseReport.expectedVisitsPerYa),
+      after: String(targetReport.expectedVisitsPerYa)
+    })
+  }
+  const baseUnits = [...(baseReport.unitIds || [])].sort().join(',')
+  const targetUnits = [...(targetReport.unitIds || [])].sort().join(',')
+  if (baseUnits !== targetUnits) {
+    changedFields.push({
+      field: 'unitIds',
+      label: 'Included Units',
+      before: `${baseReport.unitIds?.length || 0} unit(s)`,
+      after: `${targetReport.unitIds?.length || 0} unit(s)`
+    })
+  }
+  const baseActivities = [...(baseReport.filterCriteria?.selectedActivityIds || [])].sort().join(',')
+  const targetActivities = [...(targetReport.filterCriteria?.selectedActivityIds || [])].sort().join(',')
+  if (baseActivities !== targetActivities) {
+    changedFields.push({
+      field: 'selectedActivityIds',
+      label: 'Included Activities',
+      before: `${baseReport.filterCriteria?.selectedActivityIds?.length || 0} activity/ies`,
+      after: `${targetReport.filterCriteria?.selectedActivityIds?.length || 0} activity/ies`
+    })
+  }
+  if (baseReport.status !== targetReport.status) {
+    changedFields.push({
+      field: 'status',
+      label: 'Approval / Lifecycle Status',
+      before: baseReport.status,
+      after: targetReport.status
+    })
+  }
+
+  const baseItems = baseReport.items || []
+  const targetItems = targetReport.items || []
+  const itemKey = (i: GatheringPlaceReportItem) =>
+    i.memberId ? `m:${i.memberId}` : `n:${i.attendeeName.toLowerCase()}::${i.unitId}`
+
+  const baseMap = new Map(baseItems.map((i) => [itemKey(i), i]))
+  const targetMap = new Map(targetItems.map((i) => [itemKey(i), i]))
+  const itemChanges: ReportVersionDiffItemChange[] = []
+
+  targetMap.forEach((nextItem, key) => {
+    const prevItem = baseMap.get(key)
+    if (!prevItem) {
+      itemChanges.push({
+        memberId: nextItem.memberId,
+        attendeeName: nextItem.attendeeName,
+        unitName: nextItem.unitName,
+        changeType: 'added',
+        previousVisits: null,
+        nextVisits: nextItem.totalVisits,
+        previousClasses: null,
+        nextClasses: nextItem.classGroupDisplay
+      })
+      return
+    }
+    if (prevItem.totalVisits !== nextItem.totalVisits) {
+      itemChanges.push({
+        memberId: nextItem.memberId,
+        attendeeName: nextItem.attendeeName,
+        unitName: nextItem.unitName,
+        changeType: 'visits_changed',
+        previousVisits: prevItem.totalVisits,
+        nextVisits: nextItem.totalVisits,
+        previousClasses: prevItem.classGroupDisplay,
+        nextClasses: nextItem.classGroupDisplay
+      })
+    } else if (
+      prevItem.classGroupDisplay !== nextItem.classGroupDisplay ||
+      prevItem.attendeeName !== nextItem.attendeeName ||
+      prevItem.unitName !== nextItem.unitName
+    ) {
+      itemChanges.push({
+        memberId: nextItem.memberId,
+        attendeeName: nextItem.attendeeName,
+        unitName: nextItem.unitName,
+        changeType: 'details_changed',
+        previousVisits: prevItem.totalVisits,
+        nextVisits: nextItem.totalVisits,
+        previousClasses: prevItem.classGroupDisplay,
+        nextClasses: nextItem.classGroupDisplay
+      })
+    }
+  })
+
+  baseMap.forEach((prevItem, key) => {
+    if (!targetMap.has(key)) {
+      itemChanges.push({
+        memberId: prevItem.memberId,
+        attendeeName: prevItem.attendeeName,
+        unitName: prevItem.unitName,
+        changeType: 'removed',
+        previousVisits: prevItem.totalVisits,
+        nextVisits: null,
+        previousClasses: prevItem.classGroupDisplay,
+        nextClasses: null
+      })
+    }
+  })
+
+  return {
+    baseVersionId: baseReport.id,
+    baseVersionNumber: baseReport.version,
+    targetVersionId: targetReport.id,
+    targetVersionNumber: targetReport.version,
+    changedFields,
+    participantCountDelta:
+      (targetReport.summaryMetrics?.totalParticipants ?? targetItems.length) -
+      (baseReport.summaryMetrics?.totalParticipants ?? baseItems.length),
+    totalVisitsDelta:
+      (targetReport.summaryMetrics?.totalVisits ?? 0) -
+      (baseReport.summaryMetrics?.totalVisits ?? 0),
+    itemChanges
+  }
+}
+
 export const gatheringPlaceReportService = {
   /**
    * Helper calculation methods
@@ -541,6 +789,8 @@ export const gatheringPlaceReportService = {
   calculateParticipantVisits,
   calculateAttendanceDistribution,
   normalizeReportItemsByUnit,
+  resolveReportManagementAccess,
+  compareReportVersions,
 
   /**
    * Fetches real month attendance records, visitors, and sessions from database.
@@ -600,11 +850,21 @@ export const gatheringPlaceReportService = {
     let hasMore = true
 
     while (hasMore) {
-      const { data: pageData, error: pageErr } = await supabase
+      let { data: pageData, error: pageErr }: { data: any[] | null; error: any } = await supabase
         .from('attendance_records')
-        .select('id, session_id, member_id, recorded_unit_id, selected_class, check_in_time, created_at, is_voided, voided_at, voided_by, void_reason, adjustment_id, is_manual_adjustment')
+        .select('id, session_id, member_id, recorded_unit_id, selected_class, additional_classes, check_in_time, created_at, is_voided, voided_at, voided_by, void_reason, adjustment_id, is_manual_adjustment')
         .in('session_id', sessionIds)
         .range(from, from + BATCH_SIZE - 1)
+
+      if (pageErr && pageErr.message.toLowerCase().includes('additional_classes')) {
+        const fallbackPage = await supabase
+          .from('attendance_records')
+          .select('id, session_id, member_id, recorded_unit_id, selected_class, check_in_time, created_at, is_voided, voided_at, voided_by, void_reason, adjustment_id, is_manual_adjustment')
+          .in('session_id', sessionIds)
+          .range(from, from + BATCH_SIZE - 1)
+        pageData = (fallbackPage.data as any[] | null) || null
+        pageErr = fallbackPage.error
+      }
 
       if (pageErr) {
         throw new Error(`Failed to fetch attendance records: ${pageErr.message}`)
@@ -740,6 +1000,7 @@ export const gatheringPlaceReportService = {
         unitId,
         unitName,
         selectedClass: a.selected_class,
+        additionalClasses: Array.isArray(a.additional_classes) ? a.additional_classes : null,
         checkInTime: a.check_in_time,
         isNonMember: false,
         isVoided: Boolean(a.is_voided),
@@ -788,6 +1049,9 @@ export const gatheringPlaceReportService = {
     generatedBy: UserProfile
     existingVersion?: number
     parentReportId?: string | null
+    reportTitle?: string | null
+    revisionReason?: string | null
+    unresolvedDuplicateWarning?: UnresolvedDuplicateWarningSnapshot | null
   }): GatheringPlaceMonthlyReport {
     const {
       year,
@@ -802,7 +1066,10 @@ export const gatheringPlaceReportService = {
       selectedLeader,
       generatedBy,
       existingVersion,
-      parentReportId = null
+      parentReportId = null,
+      reportTitle: customTitle = null,
+      revisionReason = null,
+      unresolvedDuplicateWarning = null
     } = params
 
     // Signatory validation: strictly stake_presidency or ysa_leader
@@ -850,7 +1117,8 @@ export const gatheringPlaceReportService = {
     const isPresident = generatedBy.roles.includes('stake_presidency') && Boolean(generatedBy.isStakePresident)
     const initialStatus = isAdmin || isPresident ? 'approved' : 'generated_pending_approval'
 
-    const reportTitle = `${monthName} ${year} Gathering Place Monthly Report`
+    const reportTitle =
+      customTitle?.trim() || `${monthName} ${year} Gathering Place Monthly Report`
 
     return {
       id: `report-${Date.now()}`,
@@ -868,6 +1136,8 @@ export const gatheringPlaceReportService = {
       leaderSnapshot: selectedLeader,
       signatoryRole: selectedLeader?.role || null,
       signedAt: selectedLeader?.signedAt || null,
+      revisionReason,
+      unresolvedDuplicateWarning,
       summaryMetrics: {
         totalParticipants: items.length,
         totalVisits,
@@ -988,21 +1258,38 @@ export const gatheringPlaceReportService = {
 
       let { data, error } = await supabase.rpc('rpc_create_gathering_place_monthly_report', {
         ...basePayload,
-        p_parent_report_id: report.parentReportId || null
+        p_parent_report_id: report.parentReportId || null,
+        p_revision_reason: report.revisionReason || null,
+        p_unresolved_duplicate_warning: report.unresolvedDuplicateWarning || null
       })
 
-      // Zero-downtime rollout guard: if Migration 18 has not yet been applied in production
-      // and this is a brand-new (non-revision) report, retry with the 12-argument signature.
+      // Zero-downtime rollout guard: if Migration 21 has not yet been applied, retry 13-arg (Migration 18) or 12-arg (Migration 16)
       if (
         error &&
-        !report.parentReportId &&
         (error.code === 'PGRST202' ||
+          error.message.toLowerCase().includes('p_revision_reason') ||
+          error.message.toLowerCase().includes('p_unresolved_duplicate_warning') ||
           error.message.toLowerCase().includes('p_parent_report_id') ||
           error.message.toLowerCase().includes('could not find the function'))
       ) {
-        const retryRes = await supabase.rpc('rpc_create_gathering_place_monthly_report', basePayload)
-        data = retryRes.data
-        error = retryRes.error
+        const retry13 = await supabase.rpc('rpc_create_gathering_place_monthly_report', {
+          ...basePayload,
+          p_parent_report_id: report.parentReportId || null
+        })
+        data = retry13.data
+        error = retry13.error
+
+        if (
+          error &&
+          !report.parentReportId &&
+          (error.code === 'PGRST202' ||
+            error.message.toLowerCase().includes('p_parent_report_id') ||
+            error.message.toLowerCase().includes('could not find the function'))
+        ) {
+          const retry12 = await supabase.rpc('rpc_create_gathering_place_monthly_report', basePayload)
+          data = retry12.data
+          error = retry12.error
+        }
       }
 
       if (error) {
@@ -1138,6 +1425,7 @@ export const gatheringPlaceReportService = {
    */
   async listReports(caller: UserProfile): Promise<GatheringPlaceMonthlyReport[]> {
     const scope = this.resolveReportGeneratorScope(caller)
+    const { canManage } = resolveReportManagementAccess(caller)
     const assignedUnitIds = (caller.unitAssignments || []).map((ua) => ua.unitId)
 
     // Unassigned YSA leader without explicit stake-wide authorization fails closed
@@ -1152,8 +1440,11 @@ export const gatheringPlaceReportService = {
         .order('created_at', { ascending: false })
 
       if (!scope.canGenerate) {
-        // Unit leaders can ONLY see approved reports
+        // Unit leaders can ONLY see approved reports (never archived, withdrawn, or unapproved)
         query = query.eq('status', 'approved')
+      } else if (!canManage) {
+        // Non-manager generators (stake_clerk, ysa_leader) never see withdrawn reports
+        query = query.neq('status', 'withdrawn')
       }
 
       const { data, error } = await query
@@ -1163,40 +1454,11 @@ export const gatheringPlaceReportService = {
         return []
       }
 
-      let reports: GatheringPlaceMonthlyReport[] = (data || []).map((r: any) => ({
-        id: r.id,
-        reportTitle: r.report_title,
-        reportingYear: r.reporting_year,
-        reportingMonth: r.reporting_month,
-        monthName: r.month_name,
-        status: r.status,
-        version: r.version,
-        parentReportId: r.parent_report_id || null,
-        expectedVisitsPerYa: r.expected_visits_per_ya,
-        totalEligibleOccurrences: r.total_eligible_occurrences,
-        minimumVisitThreshold: r.minimum_visit_threshold,
-        filterCriteria: r.filter_criteria,
-        leaderSnapshot: r.leader_snapshot,
-        summaryMetrics: r.summary_metrics,
-        unitIds: r.unit_ids || [],
-        generatedBy: r.generated_by,
-        generatedAt: r.generated_at,
-        approvedBy: r.approved_by,
-        approvedAt: r.approved_at,
-        approvalNote: r.approval_note,
-        disapprovedBy: r.disapproved_by,
-        disapprovedAt: r.disapproved_at,
-        disapprovalReason: r.disapproval_reason,
-        correctionRequestedBy: r.correction_requested_by,
-        correctionRequestedAt: r.correction_requested_at,
-        correctionComment: r.correction_comment,
-        hasPendingRevision: Boolean(r.has_pending_revision),
-        revisionTriggerReason: r.revision_trigger_reason,
-        signatoryRole: r.signatory_role,
-        signedAt: r.signed_at,
-        createdAt: r.created_at,
-        updatedAt: r.updated_at
-      }))
+      let reports: GatheringPlaceMonthlyReport[] = (data || []).map((r: any) => mapReportRow(r))
+
+      if (!canManage) {
+        reports = reports.filter((r) => r.status !== 'withdrawn')
+      }
 
       if (!scope.isStakeWide) {
         if (scope.canGenerate && scope.allowedUnitIds) {
@@ -1232,6 +1494,7 @@ export const gatheringPlaceReportService = {
     caller: UserProfile
   ): Promise<GatheringPlaceMonthlyReport | null> {
     const scope = this.resolveReportGeneratorScope(caller)
+    const { canManage } = resolveReportManagementAccess(caller)
     const assignedUnitIds = (caller.unitAssignments || []).map((ua) => ua.unitId)
 
     if (caller.roles.includes('ysa_leader') && !scope.canGenerate && assignedUnitIds.length === 0) {
@@ -1247,6 +1510,12 @@ export const gatheringPlaceReportService = {
 
       if (reportError || !reportData) {
         return null
+      }
+
+      if (!canManage && reportData.status === 'withdrawn') {
+        throw new Error(
+          'Unauthorized: Withdrawn Gathering Place monthly reports may only be inspected by Stake Presidency or System Administrators.'
+        )
       }
 
       if (!scope.isStakeWide) {
@@ -1304,46 +1573,217 @@ export const gatheringPlaceReportService = {
 
       const items = normalizeReportItemsByUnit(rawItems)
 
-      return {
-        id: reportData.id,
-        reportTitle: reportData.report_title,
-        reportingYear: reportData.reporting_year,
-        reportingMonth: reportData.reporting_month,
-        monthName: reportData.month_name,
-        status: reportData.status,
-        version: reportData.version,
-        parentReportId: reportData.parent_report_id || null,
-        expectedVisitsPerYa: reportData.expected_visits_per_ya,
-        totalEligibleOccurrences: reportData.total_eligible_occurrences,
-        minimumVisitThreshold: reportData.minimum_visit_threshold,
-        filterCriteria: reportData.filter_criteria,
-        leaderSnapshot: reportData.leader_snapshot,
-        summaryMetrics: reportData.summary_metrics,
-        unitIds: reportData.unit_ids || [],
-        generatedBy: reportData.generated_by,
-        generatedAt: reportData.generated_at,
-        approvedBy: reportData.approved_by,
-        approvedAt: reportData.approved_at,
-        approvalNote: reportData.approval_note,
-        disapprovedBy: reportData.disapproved_by,
-        disapprovedAt: reportData.disapproved_at,
-        disapprovalReason: reportData.disapproval_reason,
-        correctionRequestedBy: reportData.correction_requested_by,
-        correctionRequestedAt: reportData.correction_requested_at,
-        correctionComment: reportData.correction_comment,
-        hasPendingRevision: Boolean(reportData.has_pending_revision),
-        revisionTriggerReason: reportData.revision_trigger_reason,
-        signatoryRole: reportData.signatory_role,
-        signedAt: reportData.signed_at,
-        createdAt: reportData.created_at,
-        updatedAt: reportData.updated_at,
-        items
-      }
+      return mapReportRow(reportData, items)
     } catch (err) {
       if (err instanceof Error && err.message.includes('Unauthorized')) {
         throw err
       }
       return null
+    }
+  },
+
+  /**
+   * Edits a draft/pending/correction_requested/disapproved report in place OR creates
+   * an immutable new pending version linked via parent_report_id when revising an approved report.
+   * Always recalculates items and totals from authoritative attendance records.
+   */
+  async editOrReviseReport(params: {
+    existingReport: GatheringPlaceMonthlyReport
+    updatedSnapshot: GatheringPlaceMonthlyReport
+    revisionReason: string
+    caller: UserProfile
+  }): Promise<EditGatheringPlaceReportResult> {
+    const { existingReport, updatedSnapshot, revisionReason, caller } = params
+    const { canManage } = resolveReportManagementAccess(caller)
+
+    if (!canManage) {
+      throw new Error(
+        'Permission denied. Only System Administrators or Stake Presidency may edit or revise reports.'
+      )
+    }
+
+    const cleanReason = revisionReason.trim()
+    if (cleanReason.length < 5) {
+      throw new Error('A mandatory revision reason (minimum 5 characters) is required.')
+    }
+
+    if (existingReport.status === 'archived' || existingReport.status === 'withdrawn') {
+      throw new Error('Archived or withdrawn reports must be restored before editing or revising.')
+    }
+
+    if (updatedSnapshot.leaderSnapshot?.role) {
+      if (!['stake_presidency', 'ysa_leader'].includes(updatedSnapshot.leaderSnapshot.role)) {
+        throw new Error(
+          'Invalid signatory: Only Stake Presidency or Stake YSA Leader can provide Stake YSA Leader Sign-Off.'
+        )
+      }
+    }
+
+    const { data, error } = await supabase.rpc('rpc_edit_gathering_place_monthly_report', {
+      p_report_id: existingReport.id,
+      p_report_title: updatedSnapshot.reportTitle,
+      p_reporting_year: updatedSnapshot.reportingYear,
+      p_reporting_month: updatedSnapshot.reportingMonth,
+      p_month_name: updatedSnapshot.monthName,
+      p_expected_visits_per_ya: updatedSnapshot.expectedVisitsPerYa,
+      p_total_eligible_occurrences: updatedSnapshot.totalEligibleOccurrences,
+      p_minimum_visit_threshold: updatedSnapshot.minimumVisitThreshold,
+      p_filter_criteria: updatedSnapshot.filterCriteria,
+      p_leader_snapshot: updatedSnapshot.leaderSnapshot,
+      p_summary_metrics: updatedSnapshot.summaryMetrics,
+      p_unit_ids: updatedSnapshot.unitIds,
+      p_items: (updatedSnapshot.items || []).map((item) => ({
+        serial_number: item.serialNumber,
+        member_id: item.memberId || null,
+        attendee_name: item.attendeeName,
+        unit_id: item.unitId,
+        unit_name: item.unitName,
+        class_group_display: item.classGroupDisplay,
+        total_visits: item.totalVisits,
+        attended_session_ids: item.attendedSessionIds || []
+      })),
+      p_revision_reason: cleanReason,
+      p_unresolved_duplicate_warning: updatedSnapshot.unresolvedDuplicateWarning || null
+    })
+
+    if (error) {
+      throw new Error(`Failed to save report revision: ${error.message}`)
+    }
+
+    return data as EditGatheringPlaceReportResult
+  },
+
+  /**
+   * Archives a report non-destructively while preserving all items, signatures, and audit trail.
+   */
+  async archiveReport(
+    reportId: string,
+    reason: string,
+    caller: UserProfile
+  ): Promise<ReportLifecycleActionResult> {
+    const { canManage } = resolveReportManagementAccess(caller)
+    if (!canManage) {
+      throw new Error('Permission denied. Only System Administrators or Stake Presidency may archive reports.')
+    }
+
+    const cleanReason = reason.trim()
+    if (cleanReason.length < 5) {
+      throw new Error('A mandatory archive reason (minimum 5 characters) is required.')
+    }
+
+    const { data, error } = await supabase.rpc('rpc_archive_gathering_place_monthly_report', {
+      p_report_id: reportId,
+      p_reason: cleanReason
+    })
+
+    if (error) {
+      throw new Error(`Failed to archive report: ${error.message}`)
+    }
+
+    return data as ReportLifecycleActionResult
+  },
+
+  /**
+   * Restores an archived or withdrawn report back to its preserved previous status.
+   */
+  async restoreReport(
+    reportId: string,
+    reason: string,
+    caller: UserProfile
+  ): Promise<ReportLifecycleActionResult> {
+    const { canManage } = resolveReportManagementAccess(caller)
+    if (!canManage) {
+      throw new Error('Permission denied. Only System Administrators or Stake Presidency may restore reports.')
+    }
+
+    const cleanReason = reason.trim()
+    if (cleanReason.length < 5) {
+      throw new Error('A mandatory restore reason (minimum 5 characters) is required.')
+    }
+
+    const { data, error } = await supabase.rpc('rpc_restore_gathering_place_monthly_report', {
+      p_report_id: reportId,
+      p_reason: cleanReason
+    })
+
+    if (error) {
+      throw new Error(`Failed to restore report: ${error.message}`)
+    }
+
+    return data as ReportLifecycleActionResult
+  },
+
+  /**
+   * Soft-deletes / withdraws a report non-destructively with mandatory reason and explicit confirmation.
+   */
+  async withdrawReport(
+    reportId: string,
+    reason: string,
+    confirmed: boolean,
+    caller: UserProfile
+  ): Promise<ReportLifecycleActionResult> {
+    const { canManage } = resolveReportManagementAccess(caller)
+    if (!canManage) {
+      throw new Error('Permission denied. Only System Administrators or Stake Presidency may withdraw reports.')
+    }
+
+    if (!confirmed) {
+      throw new Error('Explicit confirmation is required before withdrawing a Gathering Place monthly report.')
+    }
+
+    const cleanReason = reason.trim()
+    if (cleanReason.length < 5) {
+      throw new Error('A mandatory withdrawal reason (minimum 5 characters) is required.')
+    }
+
+    const { data, error } = await supabase.rpc('rpc_withdraw_gathering_place_monthly_report', {
+      p_report_id: reportId,
+      p_reason: cleanReason,
+      p_confirmed: confirmed
+    })
+
+    if (error) {
+      throw new Error(`Failed to withdraw report: ${error.message}`)
+    }
+
+    return data as ReportLifecycleActionResult
+  },
+
+  /**
+   * Retrieves the full parent/child version lineage and append-only history log for a report.
+   */
+  async getReportVersionChain(
+    reportId: string,
+    caller: UserProfile
+  ): Promise<ReportVersionChainResult> {
+    const { canManage } = resolveReportManagementAccess(caller)
+    const scope = this.resolveReportGeneratorScope(caller)
+
+    if (!canManage && !scope.canGenerate) {
+      throw new Error('Permission denied. You are not authorized to inspect Gathering Place report version history.')
+    }
+
+    const { data, error } = await supabase.rpc('rpc_get_gathering_place_report_version_chain', {
+      p_report_id: reportId
+    })
+
+    if (error) {
+      throw new Error(`Failed to load report version history: ${error.message}`)
+    }
+
+    const raw = data as any
+    const versions: GatheringPlaceMonthlyReport[] = (raw?.versions || []).map((v: any) =>
+      mapReportRow(
+        v,
+        Array.isArray(v.items) ? normalizeReportItemsByUnit(v.items) : undefined
+      )
+    )
+
+    return {
+      rootReportId: raw?.rootReportId || reportId,
+      requestedReportId: raw?.requestedReportId || reportId,
+      versions,
+      history: raw?.history || []
     }
   },
 

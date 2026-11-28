@@ -189,10 +189,17 @@ body.dark,
 }
 
 /* Modal Dialogs in Light Mode */
-:root:not(.dark) .leadership-theme-scope [role="dialog"] > div {
+:root:not(.dark) .leadership-theme-scope [role="dialog"] > div,
+:root:not(.dark) .leadership-theme-scope dialog {
   background-color: #ffffff;
+  color: #0f172a;
   border-color: #e2e8f0;
   box-shadow: 0 25px 50px -12px rgb(0 0 0 / 0.15);
+}
+
+dialog::backdrop {
+  background-color: rgb(2 6 23 / 0.72);
+  backdrop-filter: blur(4px);
 }
 
 /* Animations for Public Terminal Experience */
@@ -356,6 +363,51 @@ body.dark,
     box-shadow: none !important;
     page-break-after: avoid !important;
     break-after: avoid !important;
+  }
+
+  .gp-doc-table {
+    width: 100% !important;
+    table-layout: fixed !important;
+    border-collapse: collapse !important;
+  }
+
+  .gp-doc-table thead {
+    display: table-header-group !important;
+  }
+
+  .gp-doc-table th,
+  .gp-doc-table td {
+    word-wrap: break-word !important;
+    overflow-wrap: break-word !important;
+    word-break: normal !important;
+  }
+
+  .gp-doc-row {
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
+  }
+
+  .gp-col-sn {
+    width: 6.25% !important;
+    text-align: center !important;
+  }
+
+  .gp-col-member {
+    width: 31.25% !important;
+  }
+
+  .gp-col-unit {
+    width: 18.75% !important;
+    text-align: center !important;
+  }
+
+  .gp-col-class {
+    width: 31.25% !important;
+  }
+
+  .gp-col-visits {
+    width: 12.5% !important;
+    text-align: center !important;
   }
 }
 
