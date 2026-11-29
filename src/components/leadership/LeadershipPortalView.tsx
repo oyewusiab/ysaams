@@ -50,7 +50,8 @@ import {
   validateSkillAcquisitionCheckInClass
 } from '../../services/activityService'
 import { attendanceService } from '../../services/attendanceService'
-import { reportService } from '../../services/reportService'
+import { ExecutiveDashboardView } from './ExecutiveDashboardView'
+import { invalidateExecutiveDashboardCache } from '../../services/executiveDashboardService'
 import { ReportingWorkspace } from '../reporting/ReportingWorkspace'
 import { LiveActiveSessionView } from '../reporting/LiveActiveSessionView'
 import { DataRetentionPanel } from '../reporting/DataRetentionPanel'
@@ -143,6 +144,14 @@ export const LeadershipPortalView: React.FC<LeadershipPortalViewProps> = ({
     onNavigateSubpath('reports')
   }
 
+  const openReportWithOptions = (options: Omit<ReportsLaunchRequest, 'nonce'>) => {
+    setReportsLaunchState({
+      ...options,
+      nonce: Date.now()
+    })
+    onNavigateSubpath('reports')
+  }
+
   // Sign In & Recovery State
   const [loginEmail, setLoginEmail] = useState('')
   const [loginPassword, setLoginPassword] = useState('')
@@ -164,7 +173,6 @@ export const LeadershipPortalView: React.FC<LeadershipPortalViewProps> = ({
   const [sessions, setSessions] = useState<ActivitySession[]>([])
   const [usersList, setUsersList] = useState<UserProfile[]>([])
   const [auditLogs, setAuditLogs] = useState<any[]>([])
-  const [stakeSummary, setStakeSummary] = useState<any>(null)
 
   // Action / Form States
   const [statusMsg, setStatusMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null)
@@ -307,15 +315,12 @@ export const LeadershipPortalView: React.FC<LeadershipPortalViewProps> = ({
 
   const loadCurrentSubpathData = async () => {
     if (!isAuthenticated) return
+    invalidateExecutiveDashboardCache()
     setIsLoadingData(true)
     try {
       if (currentSubpath === 'dashboard') {
-        const [sum, sList] = await Promise.all([
-          reportService.getStakeSummary(unitFilter),
-          activityService.listSessions()
-        ])
-        setStakeSummary(sum)
-        setSessions(sList.slice(0, 5))
+        // ExecutiveDashboardView fetches and caches its own optimized period & scope datasets
+        return
       } else if (currentSubpath === 'units') {
         const uList = await adminService.listUnits()
         setUnits(uList)
@@ -1349,98 +1354,26 @@ export const LeadershipPortalView: React.FC<LeadershipPortalViewProps> = ({
 
         {/* 1. DASHBOARD VIEW */}
         {currentSubpath === 'dashboard' && (
-          <div className="space-y-6">
-            {sessions.find((s) => s.status === 'active') && (
-              <div className="p-4 rounded-xl bg-emerald-50 dark:bg-emerald-950/80 border border-emerald-300 dark:border-emerald-700/60 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs">
-                <div className="flex items-center space-x-3">
-                  <div className="p-2 bg-emerald-100 dark:bg-emerald-900 text-emerald-700 dark:text-emerald-300 rounded-lg">
-                    <Radio className="w-5 h-5 animate-pulse" />
-                  </div>
-                  <div>
-                    <span className="text-[10px] uppercase font-bold text-emerald-800 dark:text-emerald-300 tracking-wider">
-                      Active Activity Session in Progress
-                    </span>
-                    <h4 className="text-sm font-bold text-slate-900 dark:text-white">
-                      {sessions.find((s) => s.status === 'active')?.sessionTitle}
-                    </h4>
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    const s = sessions.find((sess) => sess.status === 'active')
-                    if (s) {
-                      setLiveMonitorSession(s)
-                      onNavigateSubpath('activities')
-                    }
-                  }}
-                  className="inline-flex items-center space-x-2 px-3.5 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg text-xs font-semibold shadow-xs transition"
-                >
-                  <Radio className="w-3.5 h-3.5" />
-                  <span>Open Live Monitor</span>
-                </button>
-              </div>
-            )}
-            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4">
-              <div className="p-4 bg-slate-950 border border-slate-800 rounded-xl">
-                <p className="text-xs text-slate-400">Active Stake Units</p>
-                <p className="text-2xl font-bold text-white mt-1">{stakeSummary?.totalUnits ?? '-'}</p>
-              </div>
-              <div className="p-4 bg-slate-950 border border-slate-800 rounded-xl">
-                <p className="text-xs text-slate-400">Scoped Active Members</p>
-                <p className="text-2xl font-bold text-white mt-1">{stakeSummary?.totalMembers ?? '-'}</p>
-              </div>
-              <div className="p-4 bg-slate-950 border border-slate-800 rounded-xl">
-                <p className="text-xs text-slate-400">Activities</p>
-                <p className="text-2xl font-bold text-white mt-1">{stakeSummary?.totalActivities ?? '-'}</p>
-              </div>
-              <div className="p-4 bg-slate-950 border border-slate-800 rounded-xl">
-                <p className="text-xs text-slate-400">Total Sessions</p>
-                <p className="text-2xl font-bold text-white mt-1">{stakeSummary?.totalSessions ?? '-'}</p>
-              </div>
-              <div className="p-4 bg-slate-950 border border-slate-800 rounded-xl">
-                <p className="text-xs text-slate-400">Scoped Check-Ins</p>
-                <p className="text-2xl font-bold text-emerald-400 mt-1">{stakeSummary?.totalCheckIns ?? '-'}</p>
-              </div>
-            </div>
-
-            <div>
-              <h3 className="text-sm font-bold text-white uppercase tracking-wider mb-3">Recent Activity Sessions</h3>
-              <div className="bg-slate-950 border border-slate-800 rounded-xl overflow-hidden">
-                <table className="w-full text-xs text-left text-slate-300">
-                  <thead className="bg-slate-900 border-b border-slate-800 uppercase text-[10px] text-slate-400">
-                    <tr>
-                      <th className="px-4 py-3">Session Title</th>
-                      <th className="px-4 py-3">Date</th>
-                      <th className="px-4 py-3">Time</th>
-                      <th className="px-4 py-3">Status</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {sessions.map((s) => (
-                      <tr key={s.id} className="border-b border-slate-900 hover:bg-slate-900/50">
-                        <td className="px-4 py-3 font-semibold text-white">{s.sessionTitle}</td>
-                        <td className="px-4 py-3">{s.sessionDate}</td>
-                        <td className="px-4 py-3">{s.startTime}</td>
-                        <td className="px-4 py-3">
-                          <span className={`px-2 py-0.5 rounded text-[10px] uppercase font-semibold ${
-                            s.status === 'active' ? 'bg-emerald-950 text-emerald-400 border border-emerald-800' : 'bg-slate-800 text-slate-400'
-                          }`}>
-                            {s.status}
-                          </span>
-                        </td>
-                      </tr>
-                    ))}
-                    {sessions.length === 0 && (
-                      <tr>
-                        <td colSpan={4} className="px-4 py-6 text-center text-slate-500">No sessions scheduled yet.</td>
-                      </tr>
-                    )}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-          </div>
+          <ExecutiveDashboardView
+            onNavigateSubpath={onNavigateSubpath}
+            onOpenReportWithOptions={openReportWithOptions}
+            onOpenLiveMonitor={async (sessionId) => {
+              let found = sessions.find((sess) => sess.id === sessionId)
+              if (!found) {
+                try {
+                  const allSess = await activityService.listSessions()
+                  setSessions(allSess)
+                  found = allSess.find((sess) => sess.id === sessionId)
+                } catch {
+                  // Fallback to navigating directly to activities
+                }
+              }
+              if (found) {
+                setLiveMonitorSession(found)
+              }
+              onNavigateSubpath('activities')
+            }}
+          />
         )}
 
         {/* 2. UNITS MANAGEMENT VIEW */}

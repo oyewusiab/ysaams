@@ -243,6 +243,12 @@ export interface ReportsLaunchRequest {
   adjustmentsSubtab?: AdjustmentsSubtabId
   searchQuery?: string
   selectedKeys?: string[]
+  selectedUnitIds?: string[]
+  selectedActivityIds?: string[]
+  selectedSessionIds?: string[]
+  periodType?: string
+  startDate?: string
+  endDate?: string
   nonce: number
 }
 

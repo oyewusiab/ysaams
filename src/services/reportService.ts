@@ -9,9 +9,12 @@ import { SessionVisitor, StakeUnit } from '../types/database'
 import {
   getLagosDate,
   getTodayRangeLagos,
+  getLast7DaysRangeLagos,
+  getLast30DaysRangeLagos,
   getThisWeekRangeLagos,
   getThisMonthRangeLagos,
   getPreviousMonthRangeLagos,
+  getThisYearRangeLagos,
   getSelectedMonthRangeLagos,
   getComparablePreviousPeriod,
   formatLagosDateDisplay
@@ -70,9 +73,12 @@ export type ReportType =
 
 export type PeriodType =
   | 'today'
+  | 'last_7_days'
+  | 'last_30_days'
   | 'this_week'
   | 'this_month'
   | 'previous_month'
+  | 'this_year'
   | 'selected_month'
   | 'custom_range'
   | 'specific_date'
@@ -346,6 +352,22 @@ export const reportService = {
         const { startDate, endDate } = getTodayRangeLagos()
         return { startDate, endDate, periodLabel: `Today (${formatLagosDateDisplay(startDate)})` }
       }
+      case 'last_7_days': {
+        const { startDate, endDate } = getLast7DaysRangeLagos(now)
+        return {
+          startDate,
+          endDate,
+          periodLabel: `Last 7 Days (${formatLagosDateDisplay(startDate)} – ${formatLagosDateDisplay(endDate)})`
+        }
+      }
+      case 'last_30_days': {
+        const { startDate, endDate } = getLast30DaysRangeLagos(now)
+        return {
+          startDate,
+          endDate,
+          periodLabel: `Last 30 Days (${formatLagosDateDisplay(startDate)} – ${formatLagosDateDisplay(endDate)})`
+        }
+      }
       case 'this_week': {
         const { startDate, endDate } = getThisWeekRangeLagos(now)
         return {
@@ -368,6 +390,14 @@ export const reportService = {
           startDate,
           endDate,
           periodLabel: `Previous Month (${formatLagosDateDisplay(startDate)} – ${formatLagosDateDisplay(endDate)})`
+        }
+      }
+      case 'this_year': {
+        const { startDate, endDate } = getThisYearRangeLagos(now)
+        return {
+          startDate,
+          endDate,
+          periodLabel: `This Year (${formatLagosDateDisplay(startDate)} – ${formatLagosDateDisplay(endDate)})`
         }
       }
       case 'selected_month': {

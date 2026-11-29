@@ -6,18 +6,50 @@
 
 export const LAGOS_TIMEZONE = 'Africa/Lagos'
 
+// Singleton cached Intl.DateTimeFormat instances to prevent expensive per-call instantiation
+const LAGOS_DATE_CA_FMT = new Intl.DateTimeFormat('en-CA', {
+  timeZone: LAGOS_TIMEZONE,
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit'
+})
+
+const LAGOS_PARTS_US_FMT = new Intl.DateTimeFormat('en-US', {
+  timeZone: LAGOS_TIMEZONE,
+  year: 'numeric',
+  month: 'numeric',
+  day: 'numeric',
+  weekday: 'short'
+})
+
+const LAGOS_HOUR_GB_FMT = new Intl.DateTimeFormat('en-GB', {
+  timeZone: LAGOS_TIMEZONE,
+  hour: '2-digit',
+  hour12: false
+})
+
+const LAGOS_DATE_DISPLAY_GB_FMT = new Intl.DateTimeFormat('en-GB', {
+  timeZone: LAGOS_TIMEZONE,
+  day: 'numeric',
+  month: 'short',
+  year: 'numeric'
+})
+
+const LAGOS_TIMESTAMP_DISPLAY_US_FMT = new Intl.DateTimeFormat('en-US', {
+  timeZone: LAGOS_TIMEZONE,
+  hour: 'numeric',
+  minute: '2-digit',
+  hour12: true
+})
+
+const lagosDateDisplayCache = new Map<string, string>()
+
 /**
  * Returns the current date in YYYY-MM-DD format in Africa/Lagos timezone.
  */
 export function getLagosDate(date: Date | string | number = new Date()): string {
   const d = typeof date === 'string' || typeof date === 'number' ? new Date(date) : date
-  const formatter = new Intl.DateTimeFormat('en-CA', {
-    timeZone: LAGOS_TIMEZONE,
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit'
-  })
-  return formatter.format(d)
+  return LAGOS_DATE_CA_FMT.format(d)
 }
 
 /**
@@ -30,14 +62,7 @@ export function getLagosParts(date: Date | string | number = new Date()): {
   dayOfWeek: number // 0 = Sun, 1 = Mon, ..., 6 = Sat
 } {
   const d = typeof date === 'string' || typeof date === 'number' ? new Date(date) : date
-  const formatter = new Intl.DateTimeFormat('en-US', {
-    timeZone: LAGOS_TIMEZONE,
-    year: 'numeric',
-    month: 'numeric',
-    day: 'numeric',
-    weekday: 'short'
-  })
-  const parts = formatter.formatToParts(d)
+  const parts = LAGOS_PARTS_US_FMT.formatToParts(d)
   let year = 2026
   let month = 1
   let day = 1
@@ -67,9 +92,70 @@ export function getLagosParts(date: Date | string | number = new Date()): {
 /**
  * Returns { startDate, endDate } for today in Lagos.
  */
-export function getTodayRangeLagos(): { startDate: string; endDate: string } {
-  const today = getLagosDate()
+export function getTodayRangeLagos(referenceDate: Date = new Date()): { startDate: string; endDate: string } {
+  const today = getLagosDate(referenceDate)
   return { startDate: today, endDate: today }
+}
+
+/**
+ * Returns { startDate, endDate } for the last N days (inclusive of today) in Lagos.
+ * For example, N = 7 returns [today - 6 days, today].
+ */
+export function getLastNDaysRangeLagos(days: number, referenceDate: Date = new Date()): { startDate: string; endDate: string } {
+  const safeDays = Math.max(1, Math.floor(days))
+  const { year, month, day } = getLagosParts(referenceDate)
+  const endTarget = new Date(Date.UTC(year, month - 1, day, 12, 0, 0))
+  const startTarget = new Date(endTarget)
+  startTarget.setUTCDate(startTarget.getUTCDate() - (safeDays - 1))
+
+  return {
+    startDate: getLagosDate(startTarget),
+    endDate: getLagosDate(endTarget)
+  }
+}
+
+/**
+ * Returns { startDate, endDate } for the last 7 days (inclusive of today) in Lagos.
+ */
+export function getLast7DaysRangeLagos(referenceDate: Date = new Date()): { startDate: string; endDate: string } {
+  return getLastNDaysRangeLagos(7, referenceDate)
+}
+
+/**
+ * Returns { startDate, endDate } for the last 30 days (inclusive of today) in Lagos.
+ */
+export function getLast30DaysRangeLagos(referenceDate: Date = new Date()): { startDate: string; endDate: string } {
+  return getLastNDaysRangeLagos(30, referenceDate)
+}
+
+/**
+ * Returns { startDate, endDate } for the current calendar year (Jan 1 - Dec 31) in Lagos.
+ */
+export function getThisYearRangeLagos(referenceDate: Date = new Date()): { startDate: string; endDate: string } {
+  const { year } = getLagosParts(referenceDate)
+  return {
+    startDate: `${year}-01-01`,
+    endDate: `${year}-12-31`
+  }
+}
+
+/**
+ * Returns the current hour (0-23) in Africa/Lagos timezone.
+ */
+export function getLagosHour(date: Date | string | number = new Date()): number {
+  const d = typeof date === 'string' || typeof date === 'number' ? new Date(date) : date
+  const hr = parseInt(LAGOS_HOUR_GB_FMT.format(d), 10)
+  return isNaN(hr) ? 12 : hr % 24
+}
+
+/**
+ * Returns time-appropriate greeting ("Good morning", "Good afternoon", or "Good evening") in Africa/Lagos.
+ */
+export function getLagosGreeting(date: Date | string | number = new Date()): string {
+  const hour = getLagosHour(date)
+  if (hour < 12) return 'Good morning'
+  if (hour < 17) return 'Good afternoon'
+  return 'Good evening'
 }
 
 /**
@@ -156,18 +242,19 @@ export function getComparablePreviousPeriod(startDate: string, endDate: string):
  */
 export function formatLagosDateDisplay(dateStr: string): string {
   if (!dateStr) return ''
+  const cached = lagosDateDisplayCache.get(dateStr)
+  if (cached !== undefined) return cached
   const parts = dateStr.split('-')
   if (parts.length === 3) {
     const y = parseInt(parts[0], 10)
     const m = parseInt(parts[1], 10)
     const d = parseInt(parts[2], 10)
     const dt = new Date(Date.UTC(y, m - 1, d, 12, 0, 0))
-    return new Intl.DateTimeFormat('en-GB', {
-      timeZone: LAGOS_TIMEZONE,
-      day: 'numeric',
-      month: 'short',
-      year: 'numeric'
-    }).format(dt)
+    const formatted = LAGOS_DATE_DISPLAY_GB_FMT.format(dt)
+    if (lagosDateDisplayCache.size < 2000) {
+      lagosDateDisplayCache.set(dateStr, formatted)
+    }
+    return formatted
   }
   return dateStr
 }
@@ -178,10 +265,5 @@ export function formatLagosDateDisplay(dateStr: string): string {
 export function formatLagosTimestampDisplay(isoString: string): string {
   if (!isoString) return ''
   const d = new Date(isoString)
-  return new Intl.DateTimeFormat('en-US', {
-    timeZone: LAGOS_TIMEZONE,
-    hour: 'numeric',
-    minute: '2-digit',
-    hour12: true
-  }).format(d)
+  return LAGOS_TIMESTAMP_DISPLAY_US_FMT.format(d)
 }

@@ -64,6 +64,12 @@ interface ReportingWorkspaceProps {
   reconciliationLaunchContext?: {
     searchQuery?: string
     selectedKeys?: string[]
+    selectedUnitIds?: string[]
+    selectedActivityIds?: string[]
+    selectedSessionIds?: string[]
+    periodType?: string
+    startDate?: string
+    endDate?: string
     nonce?: number
   }
   onNavigateToReconciliation?: (opts?: { searchQuery?: string; selectedKeys?: string[] }) => void
@@ -212,20 +218,6 @@ export const ReportingWorkspace: React.FC<ReportingWorkspaceProps> = ({
     }
   }, [initialAdjustmentsSubtab])
 
-  useEffect(() => {
-    const incomingNonce = reconciliationLaunchContext?.nonce
-    if (
-      reconciliationLaunchContext &&
-      incomingNonce !== undefined &&
-      incomingNonce !== lastLaunchNonceRef.current
-    ) {
-      lastLaunchNonceRef.current = incomingNonce
-      setInternalReconciliationContext(reconciliationLaunchContext)
-      if (initialSection) setActiveReportSection(initialSection)
-      if (initialAdjustmentsSubtab) setActiveAdjustmentsSubtab(initialAdjustmentsSubtab)
-    }
-  }, [reconciliationLaunchContext, initialSection, initialAdjustmentsSubtab])
-
   const currentUserId = user?.id || null
 
   useEffect(() => {
@@ -285,7 +277,33 @@ export const ReportingWorkspace: React.FC<ReportingWorkspaceProps> = ({
   }, [activities])
 
   // Filter & Control States
-  const [criteria, setCriteria] = useState<ReportFilterCriteria>(INITIAL_CRITERIA)
+  const [criteria, setCriteria] = useState<ReportFilterCriteria>(() => {
+    const base = { ...INITIAL_CRITERIA }
+    if (reconciliationLaunchContext) {
+      if (reconciliationLaunchContext.selectedUnitIds?.length) {
+        base.selectedUnitIds = [...reconciliationLaunchContext.selectedUnitIds]
+        base.reportType = 'unit_level'
+      }
+      if (reconciliationLaunchContext.selectedActivityIds?.length) {
+        base.selectedActivityIds = [...reconciliationLaunchContext.selectedActivityIds]
+        base.reportType = 'activity_session'
+      }
+      if (reconciliationLaunchContext.selectedSessionIds?.length) {
+        base.selectedSessionIds = [...reconciliationLaunchContext.selectedSessionIds]
+        base.reportType = 'activity_session'
+      }
+      if (reconciliationLaunchContext.periodType) {
+        base.periodType = reconciliationLaunchContext.periodType as PeriodType
+      }
+      if (reconciliationLaunchContext.startDate) {
+        base.startDate = reconciliationLaunchContext.startDate
+      }
+      if (reconciliationLaunchContext.endDate) {
+        base.endDate = reconciliationLaunchContext.endDate
+      }
+    }
+    return base
+  })
   const [showFilterDrawer, setShowFilterDrawer] = useState(false)
   const [showPersonSelector, setShowPersonSelector] = useState(false)
   const [personSearchQuery, setPersonSearchQuery] = useState('')
@@ -383,6 +401,62 @@ export const ReportingWorkspace: React.FC<ReportingWorkspaceProps> = ({
   }, [criteria, hasStakeWideReadAccess, reportUnitFilter])
 
   const hasLoadedStandardReportRef = useRef(false)
+
+  useEffect(() => {
+    const incomingNonce = reconciliationLaunchContext?.nonce
+    if (
+      reconciliationLaunchContext &&
+      incomingNonce !== undefined &&
+      incomingNonce !== lastLaunchNonceRef.current
+    ) {
+      lastLaunchNonceRef.current = incomingNonce
+      setInternalReconciliationContext(reconciliationLaunchContext)
+      if (initialSection) setActiveReportSection(initialSection)
+      if (initialAdjustmentsSubtab) setActiveAdjustmentsSubtab(initialAdjustmentsSubtab)
+
+      const hasStandardFilterLaunch =
+        Boolean(reconciliationLaunchContext.selectedUnitIds?.length) ||
+        Boolean(reconciliationLaunchContext.selectedActivityIds?.length) ||
+        Boolean(reconciliationLaunchContext.selectedSessionIds?.length) ||
+        Boolean(reconciliationLaunchContext.periodType)
+
+      if (hasStandardFilterLaunch && (!initialSection || initialSection === 'standard')) {
+        const nextCriteria: ReportFilterCriteria = {
+          ...INITIAL_CRITERIA,
+          ...(reconciliationLaunchContext.selectedUnitIds?.length
+            ? {
+                selectedUnitIds: [...reconciliationLaunchContext.selectedUnitIds],
+                reportType: 'unit_level'
+              }
+            : {}),
+          ...(reconciliationLaunchContext.selectedActivityIds?.length
+            ? {
+                selectedActivityIds: [...reconciliationLaunchContext.selectedActivityIds],
+                reportType: 'activity_session'
+              }
+            : {}),
+          ...(reconciliationLaunchContext.selectedSessionIds?.length
+            ? {
+                selectedSessionIds: [...reconciliationLaunchContext.selectedSessionIds],
+                reportType: 'activity_session'
+              }
+            : {}),
+          ...(reconciliationLaunchContext.periodType
+            ? { periodType: reconciliationLaunchContext.periodType as PeriodType }
+            : {}),
+          ...(reconciliationLaunchContext.startDate
+            ? { startDate: reconciliationLaunchContext.startDate }
+            : {}),
+          ...(reconciliationLaunchContext.endDate
+            ? { endDate: reconciliationLaunchContext.endDate }
+            : {})
+        }
+        setCriteria(nextCriteria)
+        hasLoadedStandardReportRef.current = true
+        void runReport(nextCriteria)
+      }
+    }
+  }, [reconciliationLaunchContext, initialSection, initialAdjustmentsSubtab, runReport])
 
   // Auto-run Standard Attendance Registers only when the 'standard' section is actually active
   useEffect(() => {
@@ -1092,7 +1166,10 @@ export const ReportingWorkspace: React.FC<ReportingWorkspaceProps> = ({
               <option value="this_month">This Month (Current)</option>
               <option value="previous_month">Previous Month</option>
               <option value="today">Today</option>
+              <option value="last_7_days">Last 7 Days</option>
+              <option value="last_30_days">Last 30 Days</option>
               <option value="this_week">This Week (Mon–Sun)</option>
+              <option value="this_year">This Year</option>
               <option value="selected_month">Selected Month & Year</option>
               <option value="specific_date">Specific Single Date</option>
               <option value="custom_range">Custom Date Range</option>

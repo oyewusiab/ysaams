@@ -668,6 +668,7 @@ interface ParticipantDetectionDescriptor {
   nameCharVec: Uint8Array
   tokens: string[]
   tokenSet: Set<string>
+  tokenCharVecs: Uint8Array[]
   phoneticTokens: string[]
   phoneticSet: Set<string>
   normPrefName: string
@@ -687,6 +688,7 @@ function createDetectionDescriptor(p: ParticipantIdentitySummary): ParticipantDe
   const rawTokens = normName ? normName.split(' ').filter((t) => t.length > 0) : []
   const tokenSet = new Set(rawTokens)
   const tokens = Array.from(tokenSet)
+  const tokenCharVecs = tokens.map(buildCharFrequencyVector)
   const phoneticTokens = tokens.map(phoneticNormalizeToken)
   const phoneticSet = new Set(phoneticTokens)
 
@@ -701,6 +703,7 @@ function createDetectionDescriptor(p: ParticipantIdentitySummary): ParticipantDe
     nameCharVec: buildCharFrequencyVector(normName),
     tokens,
     tokenSet,
+    tokenCharVecs,
     phoneticTokens,
     phoneticSet,
     normPrefName,
@@ -743,8 +746,10 @@ function computeFastTokenSimilarity(
 
   const aIsShorter = lenA <= lenB
   const shorter = aIsShorter ? tokensA : tokensB
+  const shorterVecs = aIsShorter ? descA.tokenCharVecs : descB.tokenCharVecs
   const shorterPhonetic = aIsShorter ? descA.phoneticTokens : descB.phoneticTokens
   const longer = aIsShorter ? tokensB : tokensA
+  const longerVecs = aIsShorter ? descB.tokenCharVecs : descA.tokenCharVecs
   const longerSet = aIsShorter ? descB.tokenSet : descA.tokenSet
   const longerPhoneticSet = aIsShorter ? descB.phoneticSet : descA.phoneticSet
   const shorterLen = shorter.length
@@ -782,14 +787,26 @@ function computeFastTokenSimilarity(
     const tok = shorter[i]
     if (longerSet.has(tok)) continue
 
+    const tokVec = shorterVecs[i]
+    const tokLen = tok.length
     let bestTokSim = 0
     for (let j = 0; j < longer.length; j++) {
       const candidate = longer[j]
-      const sim = computeNormalizedLevenshteinSimilarity(
-        tok,
-        candidate,
-        Math.max(0.72, bestTokSim)
-      )
+      const minThreshold = Math.max(0.72, bestTokSim)
+      if (
+        !passesCharMultisetUpperBound(
+          tokVec,
+          0,
+          tokLen,
+          longerVecs[j],
+          0,
+          candidate.length,
+          minThreshold
+        )
+      ) {
+        continue
+      }
+      const sim = computeNormalizedLevenshteinSimilarity(tok, candidate, minThreshold)
       if (sim > bestTokSim) bestTokSim = sim
     }
     if (bestTokSim >= 0.72) {
