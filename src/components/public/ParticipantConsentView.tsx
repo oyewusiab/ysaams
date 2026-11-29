@@ -215,7 +215,7 @@ export const ParticipantConsentView: React.FC<ParticipantConsentViewProps> = ({ 
                 <div>
                   <div className="font-bold">Identity Verification Unavailable</div>
                   <p className="mt-0.5">
-                    No verified email or phone number exists in the stake database for this
+                    No verified email or phone number exists in the stake directory for this
                     participant. Possession of this link and confirmation code alone is
                     insufficient, so this request must remain pending or be escalated to a System
                     Administrator.

@@ -139,7 +139,8 @@ export function resolveLeadershipSubpath(path: string): LeadershipRoute {
   if (
     clean === 'gathering-place' ||
     clean === 'gathering-place/assessment' ||
-    clean === 'gathering-place/responses'
+    clean === 'gathering-place/responses' ||
+    clean === 'gathering-place/report'
   ) {
     return 'gathering-place'
   }

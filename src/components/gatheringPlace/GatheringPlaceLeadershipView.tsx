@@ -31,14 +31,19 @@ import {
   CURRENT_STATUS_OPTIONS,
   EDUCATION_LEVEL_OPTIONS
 } from '../../types/gatheringPlace'
+import { NeedsAssessmentReportWorkspace } from './NeedsAssessmentReportWorkspace'
+import { humanizeErrorMessage } from '../../lib/errorUtils'
 
 interface GatheringPlaceLeadershipViewProps {
   onNavigateSubpath?: (subpath: any) => void
+  initialTab?: ActiveTab
 }
 
-type ActiveTab = 'overview' | 'analytics' | 'responses' | 'feedback'
+type ActiveTab = 'overview' | 'analytics' | 'responses' | 'feedback' | 'report'
 
-export const GatheringPlaceLeadershipView: React.FC<GatheringPlaceLeadershipViewProps> = () => {
+export const GatheringPlaceLeadershipView: React.FC<GatheringPlaceLeadershipViewProps> = ({
+  initialTab = 'analytics'
+}) => {
 
   const [assessment, setAssessment] = useState<GatheringPlaceAssessment | null>(null)
   const [allResponses, setAllResponses] = useState<GatheringPlaceResponse[]>([])
@@ -47,7 +52,7 @@ export const GatheringPlaceLeadershipView: React.FC<GatheringPlaceLeadershipView
   const [successMsg, setSuccessMsg] = useState<string | null>(null)
 
   // Sub-Navigation Tabs
-  const [activeTab, setActiveTab] = useState<ActiveTab>('analytics')
+  const [activeTab, setActiveTab] = useState<ActiveTab>(initialTab)
 
   // Copy Link State
   const [copiedLink, setCopiedLink] = useState(false)
@@ -79,7 +84,7 @@ export const GatheringPlaceLeadershipView: React.FC<GatheringPlaceLeadershipView
       }
     } catch (err: any) {
       console.error('Failed to load Gathering Place assessment data', err)
-      setErrorMsg(err.message || 'Unable to retrieve assessment records.')
+      setErrorMsg(humanizeErrorMessage(err, 'We could not retrieve the requested assessment information. Please try again.'))
     } finally {
       setIsLoading(false)
     }
@@ -425,6 +430,19 @@ export const GatheringPlaceLeadershipView: React.FC<GatheringPlaceLeadershipView
             >
               <Building2 className="w-3.5 h-3.5" />
               <span>Needs Assessment Overview</span>
+            </button>
+
+            <button
+              onClick={() => setActiveTab('report')}
+              data-testid="tab-needs-assessment-report"
+              className={`px-4 py-2 rounded-xl text-xs font-semibold transition cursor-pointer flex items-center space-x-2 whitespace-nowrap ${
+                activeTab === 'report'
+                  ? 'bg-emerald-600 text-white'
+                  : 'bg-slate-800 text-slate-300 hover:text-white hover:bg-slate-750'
+              }`}
+            >
+              <FileText className="w-3.5 h-3.5" />
+              <span>YSA Gathering Place Needs Assessment Report</span>
             </button>
           </div>
 
@@ -1465,6 +1483,16 @@ export const GatheringPlaceLeadershipView: React.FC<GatheringPlaceLeadershipView
             </div>
           </div>
         </div>
+      )}
+
+      {/* TAB 5: COMPREHENSIVE YSA GATHERING PLACE NEEDS ASSESSMENT REPORT */}
+      {activeTab === 'report' && (
+        <NeedsAssessmentReportWorkspace
+          responses={allResponses}
+          assessmentId={assessment?.id}
+          isLoadingResponses={isLoading}
+          onRefreshResponses={loadData}
+        />
       )}
 
       {/* Confirmation Modal for Status Change */}

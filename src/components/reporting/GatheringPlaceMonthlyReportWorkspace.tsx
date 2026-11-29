@@ -253,7 +253,7 @@ export const GatheringPlaceMonthlyReportWorkspace: React.FC<
       setLiveSessionVisitors(res.sessionVisitors)
       return res
     } catch (err: any) {
-      setMonthDataError(err.message || 'Failed to load month attendance data from database.')
+      setMonthDataError(err.message || 'We could not retrieve the requested attendance information. Please try again.')
       return null
     } finally {
       setIsLoadingMonthData(false)
@@ -1481,13 +1481,13 @@ export const GatheringPlaceMonthlyReportWorkspace: React.FC<
               </div>
             </div>
 
-            {/* Database Fetch Error Alert */}
+            {/* Data Retrieval Error Alert */}
             {monthDataError && (
               <div className="p-4 bg-red-950/70 border border-red-800 rounded-xl flex items-center justify-between text-xs text-red-200">
                 <div className="flex items-center space-x-3">
                   <AlertCircle className="w-5 h-5 flex-shrink-0 text-red-400" />
                   <div>
-                    <span className="font-bold">Database Query Error: </span>
+                    <span className="font-bold">Data Retrieval Error: </span>
                     <span>{monthDataError}</span>
                   </div>
                 </div>
@@ -1516,11 +1516,11 @@ export const GatheringPlaceMonthlyReportWorkspace: React.FC<
                   {isLoadingMonthData ? (
                     <span className="text-[11px] text-amber-400 flex items-center space-x-1">
                       <RefreshCw className="w-3 h-3 animate-spin" />
-                      <span>Fetching database records...</span>
+                      <span>Loading attendance records...</span>
                     </span>
                   ) : (
                     <span className="text-[11px] text-emerald-400 font-medium">
-                      ✓ Synchronized with live database
+                      ✓ Synchronized with live records
                     </span>
                   )}
                   <button
@@ -1528,7 +1528,7 @@ export const GatheringPlaceMonthlyReportWorkspace: React.FC<
                     onClick={() => reloadMonthData(selectedYear, selectedMonth)}
                     disabled={isLoadingMonthData}
                     className="p-1 hover:bg-slate-800 text-slate-400 hover:text-white rounded text-xs transition"
-                    title="Reload live month data from database"
+                    title="Reload live month attendance records"
                   >
                     <RefreshCw className={`w-3.5 h-3.5 ${isLoadingMonthData ? 'animate-spin' : ''}`} />
                   </button>

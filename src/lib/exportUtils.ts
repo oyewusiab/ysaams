@@ -703,3 +703,297 @@ export function triggerPrintReport(
     document.title = originalTitle
   }
 }
+
+/**
+ * Self-contained institutional CSS for the multi-page YSA Gathering Place
+ * Needs Assessment Report (2027 Planning & Programme Development Report).
+ * Ensures publication-grade typography, headers/footers, page numbers,
+ * clean page breaks, proper chart legends, and zero portal chrome or trailing blank pages.
+ */
+const NEEDS_ASSESSMENT_PDF_CSS = `
+  @page {
+    size: A4 portrait;
+    margin: 15mm 14mm 16mm 14mm;
+    @top-left {
+      content: "YSA GATHERING PLACE NEEDS ASSESSMENT — OBANTOKO STAKE";
+      font-family: 'Segoe UI', Arial, Helvetica, sans-serif;
+      font-size: 7.5pt;
+      font-weight: 700;
+      color: #475569;
+      letter-spacing: 0.04em;
+    }
+    @top-right {
+      content: "2027 Planning & Programme Development Report";
+      font-family: 'Segoe UI', Arial, Helvetica, sans-serif;
+      font-size: 7.5pt;
+      color: #64748b;
+    }
+    @bottom-left {
+      content: "Prepared for: Abeokuta, Nigeria, Obantoko Stake Presidency • YSA AMS";
+      font-family: 'Segoe UI', Arial, Helvetica, sans-serif;
+      font-size: 7.5pt;
+      color: #475569;
+    }
+    @bottom-right {
+      content: "Page " counter(page) " of " counter(pages);
+      font-family: 'Segoe UI', Arial, Helvetica, sans-serif;
+      font-size: 7.5pt;
+      font-weight: 700;
+      color: #334155;
+    }
+  }
+
+  @page :first {
+    @top-left { content: ""; }
+    @top-right { content: ""; }
+  }
+
+  *, *::before, *::after {
+    box-sizing: border-box;
+  }
+
+  html, body {
+    margin: 0 !important;
+    padding: 0 !important;
+    width: 100% !important;
+    height: auto !important;
+    background-color: #ffffff !important;
+    color: #0f172a !important;
+    font-family: 'Segoe UI', -apple-system, BlinkMacSystemFont, Arial, Helvetica, sans-serif !important;
+    font-size: 9.5pt;
+    line-height: 1.45;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  .no-print, button, script, input, select, textarea, nav, aside, [role="dialog"] {
+    display: none !important;
+  }
+
+  .nar-document {
+    width: 100% !important;
+    max-width: 100% !important;
+    margin: 0 auto !important;
+    padding: 0 !important;
+    background: #ffffff !important;
+    color: #0f172a !important;
+    border: none !important;
+    box-shadow: none !important;
+    page-break-after: avoid !important;
+    break-after: avoid !important;
+  }
+
+  .nar-page-break {
+    page-break-before: always !important;
+    break-before: page !important;
+  }
+
+  .nar-final-section {
+    page-break-after: avoid !important;
+    break-after: avoid !important;
+  }
+
+  .nar-avoid-break,
+  .nar-card,
+  .nar-kpi-card,
+  .nar-decision-card,
+  .nar-chart-row {
+    page-break-inside: avoid !important;
+    break-inside: avoid !important;
+  }
+
+  .nar-document table {
+    width: 100% !important;
+    border-collapse: collapse !important;
+    font-size: 8.5pt !important;
+    margin-top: 6px !important;
+    margin-bottom: 10px !important;
+    table-layout: auto;
+  }
+
+  .nar-document thead {
+    display: table-header-group !important;
+  }
+
+  .nar-document tr {
+    page-break-inside: avoid !important;
+    break-inside: avoid !important;
+  }
+
+  .nar-document th {
+    background-color: #0f172a !important;
+    color: #ffffff !important;
+    font-weight: 700 !important;
+    text-align: left;
+    padding: 5px 7px !important;
+    border: 1px solid #334155 !important;
+    font-size: 8pt !important;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+  }
+
+  .nar-document td {
+    padding: 4.5px 7px !important;
+    border: 1px solid #cbd5e1 !important;
+    color: #0f172a !important;
+    vertical-align: top;
+    word-wrap: break-word;
+    overflow-wrap: break-word;
+  }
+
+  .nar-document tbody tr:nth-child(even) td {
+    background-color: #f8fafc !important;
+  }
+
+  .nar-section-header {
+    border-bottom: 2px solid #065f46 !important;
+    padding-bottom: 5px !important;
+    margin-bottom: 10px !important;
+    page-break-after: avoid !important;
+    break-after: avoid !important;
+  }
+
+  .nar-running-header {
+    display: flex !important;
+    justify-content: space-between !important;
+    align-items: center !important;
+    border-bottom: 1px solid #cbd5e1 !important;
+    padding-bottom: 4px !important;
+    margin-bottom: 10px !important;
+    font-size: 7.5pt !important;
+    color: #475569 !important;
+  }
+
+  .nar-running-footer {
+    display: flex !important;
+    justify-content: space-between !important;
+    align-items: center !important;
+    border-top: 1px solid #cbd5e1 !important;
+    padding-top: 6px !important;
+    margin-top: 14px !important;
+    font-size: 7.5pt !important;
+    color: #475569 !important;
+    page-break-inside: avoid !important;
+    break-inside: avoid !important;
+  }
+`
+
+/**
+ * Builds a complete, self-contained HTML document for the 20-section
+ * YSA Gathering Place Needs Assessment Report suitable for formal PDF export.
+ */
+export function buildNeedsAssessmentPdfHtml(
+  targetEl: HTMLElement,
+  title: string = 'YSA Gathering Place Needs Assessment Report — 2027',
+  reportingPeriod: string = 'All Submitted Responses',
+  baseHref: string = typeof window !== 'undefined' ? window.location.href : ''
+): string {
+  const clone = targetEl.cloneNode(true) as HTMLElement
+
+  clone
+    .querySelectorAll('.no-print, button, script, input, select, textarea, nav, aside, [role="dialog"]')
+    .forEach((node) => node.remove())
+
+  clone.classList.remove('hidden')
+
+  const baseTag = baseHref ? `<base href="${escapePrintHtml(baseHref)}" />` : ''
+  const customCss = NEEDS_ASSESSMENT_PDF_CSS.replace(
+    '2027 Planning & Programme Development Report',
+    `Period: ${escapePrintHtml(reportingPeriod)} • 2027 Report`
+  )
+
+  return `<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=794, initial-scale=1.0" />
+    ${baseTag}
+    <title>${escapePrintHtml(title)} — Abeokuta, Nigeria, Obantoko Stake</title>
+    <style>${customCss}</style>
+  </head>
+  <body>
+    ${clone.outerHTML}
+  </body>
+</html>`
+}
+
+/**
+ * Exports / prints the formal YSA Gathering Place Needs Assessment Report as a PDF
+ * via an isolated A4 document frame with zero portal chrome.
+ */
+export function exportNeedsAssessmentReportPdf(
+  elementId: string = 'needs-assessment-report-document',
+  title: string = 'YSA Gathering Place Needs Assessment Report — 2027',
+  reportingPeriod: string = 'All Submitted Responses'
+) {
+  if (typeof window === 'undefined' || typeof document === 'undefined') {
+    return
+  }
+
+  const targetEl = document.getElementById(elementId)
+  if (!targetEl) {
+    const originalTitle = document.title
+    document.title = `${title} — YSA AMS`
+    window.print()
+    document.title = originalTitle
+    return
+  }
+
+  const iframe = document.createElement('iframe')
+  iframe.style.position = 'fixed'
+  iframe.style.left = '-10000px'
+  iframe.style.top = '0'
+  iframe.style.width = '794px'
+  iframe.style.height = '1122px'
+  iframe.style.border = '0'
+  iframe.style.opacity = '0'
+  iframe.style.pointerEvents = 'none'
+  iframe.setAttribute('aria-hidden', 'true')
+  document.body.appendChild(iframe)
+
+  const iframeWindow = iframe.contentWindow
+  const iframeDoc = iframeWindow?.document
+  if (!iframeWindow || !iframeDoc) {
+    const originalTitle = document.title
+    document.title = `${title} — YSA AMS`
+    window.print()
+    document.title = originalTitle
+    if (document.body.contains(iframe)) {
+      document.body.removeChild(iframe)
+    }
+    return
+  }
+
+  const html = buildNeedsAssessmentPdfHtml(targetEl, title, reportingPeriod, window.location.href)
+  iframeDoc.open()
+  iframeDoc.write(html)
+  iframeDoc.close()
+
+  let cleaned = false
+  const cleanup = () => {
+    if (cleaned) return
+    cleaned = true
+    if (document.body.contains(iframe)) {
+      document.body.removeChild(iframe)
+    }
+  }
+
+  const safetyTimer = setTimeout(cleanup, 60000)
+  const finishAndCleanup = () => {
+    clearTimeout(safetyTimer)
+    cleanup()
+  }
+
+  iframeWindow.onafterprint = finishAndCleanup
+
+  void waitForIframeAssets(iframeDoc, 2500).then(() => {
+    if (cleaned) return
+    try {
+      iframeWindow.focus()
+      iframeWindow.print()
+    } catch {
+      finishAndCleanup()
+    }
+  })
+}
+

@@ -432,7 +432,7 @@ export const adminService = {
       // Creating Supabase Auth identities requires server-side service_role credentials
       // that must NEVER be exposed in client code or browser runtime.
       throw new Error(
-        `No Auth identity exists for "${cleanEmail}". To protect secrets, please invite this user via Supabase Auth (Authentication > Users > Invite user). Once created, the database sync trigger will provision their profile, and this role assignment will succeed.`
+        `No registered sign-in account exists for "${cleanEmail}". Please invite this user through the Identity Administration Console first. Once their invitation is issued, their profile will be created automatically and this role assignment will succeed.`
       )
     }
 

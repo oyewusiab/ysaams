@@ -484,7 +484,7 @@ export const AttendanceAdjustmentModal: React.FC<AttendanceAdjustmentModalProps>
               className="w-full px-3 py-2 border border-slate-700 bg-slate-950 text-slate-100 placeholder-slate-500 rounded-lg text-xs focus:outline-none focus:ring-2 focus:ring-emerald-500 transition"
             />
             <p className="text-[11px] text-slate-400 mt-1">
-              Minimum 5 characters. This justification is permanently recorded in the database audit log.
+              Minimum 5 characters. This justification is permanently recorded in the official security audit log.
             </p>
           </div>
 

@@ -30,7 +30,7 @@ import {
 } from '../types/database'
 
 const MISSING_MIGRATION_HINT =
-  'Participant reconciliation database tables or RPCs are not yet deployed in this environment.'
+  'Participant reconciliation services are not currently available in this environment.'
 
 function isMissingMigrationError(message: string): boolean {
   const lower = (message || '').toLowerCase()

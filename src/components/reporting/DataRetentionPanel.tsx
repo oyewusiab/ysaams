@@ -40,7 +40,7 @@ export const DataRetentionPanel: React.FC<DataRetentionPanelProps> = ({ currentU
     } catch (err: any) {
       setErrorMsg(
         err.message ||
-          'Retention governance tables are not yet deployed on this database instance.'
+          'Retention governance settings are currently unavailable in this environment.'
       )
     } finally {
       setIsLoading(false)
@@ -141,7 +141,7 @@ export const DataRetentionPanel: React.FC<DataRetentionPanelProps> = ({ currentU
         ))}
         {!isLoading && policies.length === 0 && (
           <div className="md:col-span-2 p-6 bg-slate-950 border border-slate-800 rounded-xl text-center text-xs text-slate-500">
-            No retention policy rows returned. Apply Migration 20 when authorized for production deployment.
+            No retention policy configurations found.
           </div>
         )}
       </div>

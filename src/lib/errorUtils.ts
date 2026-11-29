@@ -68,6 +68,21 @@ export function categorizeAndHumanizeError(
     }
   }
 
+  // 1b. Sign-in / authentication credential errors (e.g., Supabase authentication error, Invalid login credentials)
+  if (
+    lower.includes('supabase authentication') ||
+    lower.includes('supabase auth') ||
+    lower.includes('invalid login credentials') ||
+    lower.includes('invalid credentials') ||
+    lower.includes('email not confirmed')
+  ) {
+    return {
+      category: 'access_denied',
+      userMessage: 'Unable to sign in. Please verify your details and try again.',
+      originalMessage: raw
+    }
+  }
+
   // 2. Permission and authorization denial
   if (
     lower.includes('unauthorized') ||
@@ -86,7 +101,20 @@ export function categorizeAndHumanizeError(
     }
   }
 
-  // 3. Network and connection failures
+  // 3. Backend connection / service availability failures
+  if (
+    lower.includes('backend connection failed') ||
+    lower.includes('service unavailable') ||
+    lower.includes('503')
+  ) {
+    return {
+      category: 'network',
+      userMessage: 'The service is temporarily unavailable.',
+      originalMessage: raw
+    }
+  }
+
+  // 3b. Network and connection failures
   if (
     lower.includes('failed to fetch') ||
     lower.includes('networkerror') ||
@@ -99,6 +127,33 @@ export function categorizeAndHumanizeError(
     return {
       category: 'network',
       userMessage: 'We could not connect to the server. Please check your internet connection and try again.',
+      originalMessage: raw
+    }
+  }
+
+  // 3c. File / storage upload errors
+  if (
+    lower.includes('storage upload error') ||
+    lower.includes('supabase storage') ||
+    lower.includes('storage error') ||
+    lower.includes('bucket not found')
+  ) {
+    return {
+      category: 'unexpected',
+      userMessage: 'The file could not be uploaded. Please try again.',
+      originalMessage: raw
+    }
+  }
+
+  // 3d. Database retrieval errors
+  if (
+    lower.includes('supabase database error') ||
+    lower.includes('database query error') ||
+    lower.includes('could not retrieve')
+  ) {
+    return {
+      category: 'unexpected',
+      userMessage: 'We could not retrieve the requested information. Please try again.',
       originalMessage: raw
     }
   }
@@ -128,6 +183,19 @@ export function categorizeAndHumanizeError(
     return {
       category: 'not_found',
       userMessage: 'The requested record could not be found.',
+      originalMessage: raw
+    }
+  }
+
+  // 5b. PostgREST / API request errors
+  if (
+    lower.includes('postgrest error') ||
+    lower.includes('postgrest') ||
+    /pgrst\d+/i.test(lower)
+  ) {
+    return {
+      category: 'unexpected',
+      userMessage: 'The request could not be completed.',
       originalMessage: raw
     }
   }
@@ -162,8 +230,12 @@ export function categorizeAndHumanizeError(
 export function sanitizeTechnicalTerms(message: string): string {
   return message
     .replace(/\b(public\.)?[a-z_]+_rpcs?\b/gi, 'system operation')
-    .replace(/\b(activity_sessions|attendance_records|user_profiles|user_roles|stake_units|members|audit_logs|session_visitors)\b/gi, 'records')
-    .replace(/\b(supabase|postgrest|postgres|postgresql)\b/gi, 'system')
+    .replace(/\b(public\.)?rpc_[a-z_]+\b/gi, 'system operation')
+    .replace(
+      /\b(activity_sessions|attendance_records|user_profiles|user_roles|stake_units|members|audit_logs|session_visitors|gathering_place_assessments|gathering_place_assessment_responses|gathering_place_monthly_reports)\b/gi,
+      'records'
+    )
+    .replace(/\b(supabase\s+auth|supabase\s+database|supabase\s+storage|supabase|postgrest|postgres|postgresql)\b/gi, 'system')
     .replace(/\b(p_[a-z_]+)\b/gi, 'parameter')
     .replace(/PGRST\d+/gi, '')
     .trim()

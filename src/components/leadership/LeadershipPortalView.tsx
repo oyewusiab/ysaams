@@ -17,7 +17,9 @@ import {
   Upload,
   FileSpreadsheet,
   BookOpen,
-  GitCompare
+  GitCompare,
+  Eye,
+  EyeOff
 } from 'lucide-react'
 import { useAuth } from '../../context/AuthContext'
 import {
@@ -144,12 +146,13 @@ export const LeadershipPortalView: React.FC<LeadershipPortalViewProps> = ({
   // Sign In & Recovery State
   const [loginEmail, setLoginEmail] = useState('')
   const [loginPassword, setLoginPassword] = useState('')
+  const [showLoginPassword, setShowLoginPassword] = useState(false)
   const [loginError, setLoginError] = useState<string | null>(null)
   const [loginNotice, setLoginNotice] = useState<string | null>(null)
   const [isLoggingIn, setIsLoggingIn] = useState(false)
   const [isResetMode, setIsResetMode] = useState(false)
 
-  // New Password Setup State (Supabase PASSWORD_RECOVERY / Invite callback on /la)
+  // New Password Setup State (Password recovery / Invite callback on /la)
   const [newPassword, setNewPassword] = useState('')
   const [confirmNewPassword, setConfirmNewPassword] = useState('')
   const [isUpdatingPassword, setIsUpdatingPassword] = useState(false)
@@ -428,7 +431,20 @@ export const LeadershipPortalView: React.FC<LeadershipPortalViewProps> = ({
     setIsLoggingIn(false)
 
     if (!res.success) {
-      setLoginError(res.error || 'Failed to sign in. Please verify your credentials.')
+      const rawErr = res.error || 'Unable to sign in. Please verify your details and try again.'
+      const lowerErr = rawErr.toLowerCase()
+      if (
+        lowerErr.includes('invalid login credentials') ||
+        lowerErr.includes('supabase') ||
+        lowerErr.includes('postgrest') ||
+        lowerErr.includes('pgrst')
+      ) {
+        setLoginError(
+          humanizeErrorMessage(rawErr, 'Unable to sign in. Please verify your details and try again.')
+        )
+      } else {
+        setLoginError(rawErr)
+      }
     }
   }
 
@@ -635,15 +651,31 @@ export const LeadershipPortalView: React.FC<LeadershipPortalViewProps> = ({
                 <label htmlFor="leader-password" className="block text-xs font-semibold text-slate-300 uppercase tracking-wider mb-2">
                   Password
                 </label>
-                <input
-                  id="leader-password"
-                  type="password"
-                  value={loginPassword}
-                  onChange={(e) => setLoginPassword(e.target.value)}
-                  placeholder="••••••••••••"
-                  required
-                  className="w-full px-4 py-2.5 bg-slate-950 border border-slate-800 rounded-xl text-white placeholder:text-slate-600 focus:outline-none focus:ring-2 focus:ring-emerald-500 text-sm"
-                />
+                <div className="relative">
+                  <input
+                    id="leader-password"
+                    type={showLoginPassword ? 'text' : 'password'}
+                    value={loginPassword}
+                    onChange={(e) => setLoginPassword(e.target.value)}
+                    placeholder="••••••••••••"
+                    required
+                    className="w-full pl-4 pr-11 py-2.5 bg-slate-950 border border-slate-800 rounded-xl text-white placeholder:text-slate-600 focus:outline-none focus:ring-2 focus:ring-emerald-500 text-sm"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowLoginPassword((prev) => !prev)}
+                    aria-label={showLoginPassword ? 'Hide password' : 'Show password'}
+                    aria-pressed={showLoginPassword}
+                    title={showLoginPassword ? 'Hide password' : 'Show password'}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1.5 text-slate-400 hover:text-white rounded-lg focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 transition cursor-pointer"
+                  >
+                    {showLoginPassword ? (
+                      <EyeOff className="w-4 h-4" aria-hidden="true" />
+                    ) : (
+                      <Eye className="w-4 h-4" aria-hidden="true" />
+                    )}
+                  </button>
+                </div>
               </div>
             )}
 
@@ -667,6 +699,7 @@ export const LeadershipPortalView: React.FC<LeadershipPortalViewProps> = ({
                 type="button"
                 onClick={() => {
                   setIsResetMode(!isResetMode)
+                  setShowLoginPassword(false)
                   setLoginError(null)
                   setLoginNotice(null)
                   clearAuthCallbackFeedback()
@@ -3343,7 +3376,7 @@ export const LeadershipPortalView: React.FC<LeadershipPortalViewProps> = ({
                           setMemberCsvText(e.target.value)
                           setMemberImportResult(null)
                         }}
-                        placeholder="full_name,preferred_name,gender,phone_number,email,home_unit_id,member_number&#10;Oluwatosin Adeyemi,Tosin,M,08030000000,tosin@example.com,<unit-uuid>,MRN-001"
+                        placeholder="full_name,preferred_name,gender,phone_number,email,home_unit_id,member_number&#10;Oluwatosin Adeyemi,Tosin,M,08030000000,tosin@example.com,<unit-id>,MRN-001"
                         className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-xs font-mono text-white"
                       />
                     </div>
