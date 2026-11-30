@@ -20,6 +20,7 @@ export interface DerivedLeadershipAccess {
   isUnitLeader: boolean
   canManageActivities: boolean
   canManageMembers: boolean
+  canAccessStakeUnits: boolean
   canRecordManualAttendance: boolean
   canAccessGatheringPlace: boolean
   canGenerateGatheringPlaceReport: boolean
@@ -101,6 +102,14 @@ export function deriveLeadershipAccess(
     (isStakeWideAuthorizedYsaLeader || manageableUnitIds.length > 0)
 
   const canManageMembers = isStakeLeader || manageableUnitIds.length > 0
+  const privilegedStakeUnitRoles: AppRole[] = [
+    'system_admin',
+    'stake_presidency',
+    'stake_clerk',
+    'ysa_leader'
+  ]
+  const hasPrivilegedStakeUnitRole = roles.some((role) => privilegedStakeUnitRoles.includes(role))
+  const canAccessStakeUnits = hasPrivilegedStakeUnitRole
   const canRecordManualAttendance = isStakeLeader || manageableUnitIds.length > 0
 
   const nonClerkRoles: AppRole[] = [
@@ -247,6 +256,7 @@ export function deriveLeadershipAccess(
     isUnitLeader,
     canManageActivities,
     canManageMembers,
+    canAccessStakeUnits,
     canRecordManualAttendance,
     canAccessGatheringPlace,
     canGenerateGatheringPlaceReport,

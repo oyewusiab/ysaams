@@ -57,6 +57,7 @@ import {
   getLagosGreeting
 } from '../../lib/timezone'
 import { humanizeErrorMessage } from '../../lib/errorUtils'
+import { formatIdentityTitle } from '../../lib/identityTitle'
 
 export interface ExecutiveDashboardViewProps {
   onNavigateSubpath: (subpath: LeadershipRoute) => void
@@ -176,6 +177,7 @@ export const ExecutiveDashboardView: React.FC<ExecutiveDashboardViewProps> = ({
     canManageMembers,
     canRecordManualAttendance,
     canAccessGatheringPlace,
+    canAccessStakeUnits,
     reportUnitFilter
   } = useAuth()
 
@@ -352,7 +354,12 @@ export const ExecutiveDashboardView: React.FC<ExecutiveDashboardViewProps> = ({
                   Scope:{' '}
                   <strong className="font-semibold text-white">
                     {dataset?.scope.scopeLabel ||
-                      (hasStakeWideReadAccess ? 'Stake-Wide (All 8 Units)' : 'Assigned Unit')}
+                      (hasStakeWideReadAccess
+                        ? 'Stake-Wide (All 8 Units)'
+                        : (user?.unitAssignments || [])
+                            .map((assignment) => assignment.unitName)
+                            .filter((unitName): unitName is string => Boolean(unitName))
+                            .join(', ') || 'No Assigned Ward or Branch')}
                   </strong>
                 </span>
               </span>
@@ -366,7 +373,7 @@ export const ExecutiveDashboardView: React.FC<ExecutiveDashboardViewProps> = ({
               className="text-xl sm:text-2xl font-bold text-white tracking-tight"
               data-testid="dashboard-greeting-heading"
             >
-              {greeting}, {user?.fullName || 'Leader'}
+              {greeting}, {formatIdentityTitle(user?.fullName, roles)}
             </h1>
             <p className="text-xs sm:text-sm text-slate-400">
               Here&apos;s what&apos;s happening across your YSA activities and participation.
@@ -1198,7 +1205,7 @@ export const ExecutiveDashboardView: React.FC<ExecutiveDashboardViewProps> = ({
               </div>
 
               <div className="mt-4 pt-3 border-t border-slate-800 text-[11px] text-slate-400">
-                Alerts reflect verified database records in your authorized scope.
+                Alerts reflect verified information in your authorized scope.
               </div>
             </section>
           </div>
@@ -1272,7 +1279,7 @@ export const ExecutiveDashboardView: React.FC<ExecutiveDashboardViewProps> = ({
                   <table className="w-full text-xs text-left text-slate-300">
                     <thead className="bg-slate-900/90 uppercase text-[10px] text-slate-400 border-b border-slate-800">
                       <tr>
-                        <th className="px-3 py-2.5">Stake Unit</th>
+                        <th className="px-3 py-2.5">Ward / Branch</th>
                         <th className="px-3 py-2.5 text-right" title="Current active member census snapshot">
                           Reg. YSAs
                           <span className="block text-[9px] font-normal text-slate-500 lowercase">
@@ -1879,6 +1886,7 @@ export const ExecutiveDashboardView: React.FC<ExecutiveDashboardViewProps> = ({
                   </button>
 
                   {/* 5. Manage Units */}
+                  {canAccessStakeUnits && (
                   <button
                     type="button"
                     onClick={() => onNavigateSubpath('units')}
@@ -1897,6 +1905,7 @@ export const ExecutiveDashboardView: React.FC<ExecutiveDashboardViewProps> = ({
                       </p>
                     </div>
                   </button>
+                  )}
 
                   {/* 6. Generate Reports */}
                   <button

@@ -71,6 +71,7 @@ import {
   syncActiveSessionCodes
 } from '../../lib/clipboardUtils'
 import { humanizeErrorMessage } from '../../lib/errorUtils'
+import { formatIdentityTitle } from '../../lib/identityTitle'
 
 export {
   getRolePermittedNavItems,
@@ -98,6 +99,7 @@ export const LeadershipPortalView: React.FC<LeadershipPortalViewProps> = ({
     hasStakeWideReadAccess,
     canManageActivities,
     canManageMembers,
+    canAccessStakeUnits,
     canRecordManualAttendance,
     canAccessGatheringPlace,
     canIdentifyDuplicateParticipants,
@@ -322,6 +324,7 @@ export const LeadershipPortalView: React.FC<LeadershipPortalViewProps> = ({
         // ExecutiveDashboardView fetches and caches its own optimized period & scope datasets
         return
       } else if (currentSubpath === 'units') {
+        if (!canAccessStakeUnits) return
         const uList = await adminService.listUnits()
         setUnits(uList)
       } else if (currentSubpath === 'members') {
@@ -401,7 +404,7 @@ export const LeadershipPortalView: React.FC<LeadershipPortalViewProps> = ({
   useEffect(() => {
     setStatusMsg(null)
     loadCurrentSubpathData()
-  }, [currentSubpath, isAuthenticated])
+  }, [currentSubpath, isAuthenticated, canAccessStakeUnits])
 
   const handleSignIn = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -592,16 +595,6 @@ export const LeadershipPortalView: React.FC<LeadershipPortalViewProps> = ({
               <Lock className="w-7 h-7" />
             </div>
             <h2 className="text-2xl font-bold text-white tracking-tight">Leadership Portal</h2>
-            <p className="text-sm text-slate-400 mt-1">
-              Authorized stake presidency, bishops, branch presidents, clerks & YSA leaders only.
-            </p>
-          </div>
-
-          <div className="p-3.5 bg-slate-950 border border-slate-800 rounded-xl mb-6 text-xs text-slate-400 flex items-start space-x-2.5">
-            <ShieldAlert className="w-4 h-4 text-emerald-400 flex-shrink-0 mt-0.5" />
-            <span>
-              Self-signup is disabled. Privileged accounts must be provisioned by a Stake System Administrator.
-            </span>
           </div>
 
           {displayedError && (
@@ -1254,7 +1247,8 @@ export const LeadershipPortalView: React.FC<LeadershipPortalViewProps> = ({
   const isSubpathPermitted = isLeadershipRoutePermitted(currentSubpath, {
     isStakeLeader,
     canRecordManualAttendance,
-    canAccessGatheringPlace
+    canAccessGatheringPlace,
+    canAccessStakeUnits
   })
 
   if (!isSubpathPermitted) {
@@ -1314,7 +1308,7 @@ export const LeadershipPortalView: React.FC<LeadershipPortalViewProps> = ({
 
           <div className="text-xs bg-slate-950 px-3.5 py-2 rounded-xl border border-slate-800 text-slate-400 flex items-center space-x-2">
             <span>Scoped User:</span>
-            <span className="font-semibold text-slate-200">{user?.fullName || 'Stake Leader'}</span>
+            <span className="font-semibold text-slate-200">{formatIdentityTitle(user?.fullName, user?.roles)}</span>
             <span className="text-[11px] px-2 py-0.5 rounded bg-emerald-950 text-emerald-300 border border-emerald-800">
               {hasStakeWideReadAccess
                 ? 'Stake Wide'
@@ -1422,7 +1416,7 @@ export const LeadershipPortalView: React.FC<LeadershipPortalViewProps> = ({
               </form>
             ) : (
               <div className="p-3.5 bg-slate-950 border border-slate-800 rounded-xl text-xs text-slate-400">
-                Viewing official stake units. Creating or deactivating stake units requires Stake System Administrator (`system_admin`) authority.
+                Viewing official wards and branches. Creating or deactivating them requires Stake System Administrator authorization.
               </div>
             )}
 
@@ -3564,7 +3558,7 @@ export const LeadershipPortalView: React.FC<LeadershipPortalViewProps> = ({
                 <div>
                   <h3 className="text-base font-bold text-white mb-1">Access Restricted to Stake Leadership</h3>
                   <p className="text-xs text-slate-400 leading-relaxed">
-                    User provisioning, role assignment, and leadership directory governance require Stake System Administrator (<code className="text-emerald-400 font-mono">system_admin</code>) or Stake Presidency authorization.
+                    User provisioning, role assignment, and leadership directory governance require Stake System Administrator or Stake Presidency authorization.
                   </p>
                 </div>
                 <div className="flex justify-center gap-3 pt-2">
@@ -3759,7 +3753,7 @@ export const LeadershipPortalView: React.FC<LeadershipPortalViewProps> = ({
                           className="w-full px-3 py-2 bg-slate-900 border border-slate-800 rounded-lg text-xs text-white"
                         >
                           <option value="">Select User Profile</option>
-                          {usersList.map(u => <option key={u.id} value={u.id}>{u.fullName} ({u.email})</option>)}
+                          {usersList.map(u => <option key={u.id} value={u.id}>{formatIdentityTitle(u.fullName, u.roles)} ({u.email})</option>) }
                         </select>
                       </div>
                       <div className="w-44">
@@ -3821,7 +3815,7 @@ export const LeadershipPortalView: React.FC<LeadershipPortalViewProps> = ({
                   </div>
                 ) : (
                   <div className="p-3.5 bg-slate-950 border border-slate-800 rounded-xl text-xs text-slate-400">
-                    Read-only directory view. Assigning or revoking leadership roles and account status requires `system_admin` authority.
+                    Read-only directory view. Assigning or revoking leadership roles and account status requires Stake System Administrator authorization.
                   </div>
                 )}
 
@@ -3841,7 +3835,7 @@ export const LeadershipPortalView: React.FC<LeadershipPortalViewProps> = ({
                       {usersList.map(u => (
                         <tr key={u.id} className="border-b border-slate-900 hover:bg-slate-900/50">
                           <td className="px-4 py-3">
-                            <p className="font-semibold text-white">{u.fullName}</p>
+                            <p className="font-semibold text-white">{formatIdentityTitle(u.fullName, u.roles)}</p>
                             <p className="text-[11px] text-slate-400">{u.email}</p>
                           </td>
                           <td className="px-4 py-3">
@@ -4145,7 +4139,7 @@ export const LeadershipPortalView: React.FC<LeadershipPortalViewProps> = ({
                 <div>
                   <h3 className="text-base font-bold text-white mb-1">Access Restricted to Stake Leadership</h3>
                   <p className="text-xs text-slate-400 leading-relaxed">
-                    YSA Gathering Place Needs Assessment and Analytics require Stake System Administrator (<code className="text-emerald-400 font-mono">system_admin</code>), Stake Presidency, Stake Clerk, or Stake YSA Leader authorization.
+                    YSA Gathering Place Needs Assessment and Analytics require Stake System Administrator, Stake Presidency, Stake Clerk, or Stake YSA Leader authorization.
                   </p>
                 </div>
                 <div className="flex justify-center gap-3 pt-2">
@@ -4195,7 +4189,7 @@ export const LeadershipPortalView: React.FC<LeadershipPortalViewProps> = ({
                 <div className="text-xs space-y-2 text-slate-300">
                   <div className="flex justify-between py-1.5 border-b border-slate-900">
                     <span className="text-slate-400">Full Name</span>
-                    <span className="font-semibold text-white">{user?.fullName}</span>
+                    <span className="font-semibold text-white">{formatIdentityTitle(user?.fullName, user?.roles)}</span>
                   </div>
                   <div className="flex justify-between py-1.5 border-b border-slate-900">
                     <span className="text-slate-400">Email</span>

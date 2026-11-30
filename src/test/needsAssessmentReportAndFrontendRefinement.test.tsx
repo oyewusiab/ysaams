@@ -7,6 +7,8 @@
  */
 
 import { describe, it, expect, beforeEach, vi } from 'vitest'
+import fs from 'node:fs'
+import path from 'node:path'
 import { render, screen, fireEvent } from '@testing-library/react'
 import {
   NEEDS_ASSESSMENT_DATA_DICTIONARY,
@@ -532,5 +534,31 @@ describe('PART C — Removal of Backend Technology References from User-Facing F
 
     const cat = categorizeAndHumanizeError('Invalid login credentials')
     expect(cat.userMessage).toBe('Unable to sign in. Please verify your details and try again.')
+  })
+
+  it('removes the account-restriction statements from the sign-in page', () => {
+    const portalSource = fs.readFileSync(
+      path.resolve(process.cwd(), 'src/components/leadership/LeadershipPortalView.tsx'),
+      'utf8'
+    )
+
+    expect(portalSource).not.toContain('Authorized stake presidency, bishops, branch presidents, clerks & YSA leaders only.')
+    expect(portalSource).not.toContain('Self-signup is disabled. Privileged accounts must be provisioned by a Stake System Administrator.')
+  })
+
+  it('uses human-readable report terminology instead of internal table names', () => {
+    const reportSource = fs.readFileSync(
+      path.resolve(process.cwd(), 'src/components/gatheringPlace/NeedsAssessmentReportDocument.tsx'),
+      'utf8'
+    )
+    const serviceSource = fs.readFileSync(
+      path.resolve(process.cwd(), 'src/services/needsAssessmentReportService.ts'),
+      'utf8'
+    )
+
+    expect(reportSource).toContain('Submitted assessment responses')
+    expect(reportSource).not.toContain('public.gathering_place_assessment_responses')
+    expect(reportSource).not.toContain('Database Column')
+    expect(serviceSource).not.toContain('persisted in public.gathering_place_assessment_responses')
   })
 })

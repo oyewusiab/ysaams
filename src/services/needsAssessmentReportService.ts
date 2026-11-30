@@ -3198,7 +3198,7 @@ export function buildNeedsAssessmentReport(
 
     methodologyAndDataQuality: {
       assessmentMethod:
-        'Data was collected via the official YSA AMS digital questionnaire (/gathering-place/survey) persisted in public.gathering_place_assessment_responses. The instrument enforces client- and server-side validation rules, including three distinct ranked hard-skill selections (check_distinct_hard_skills), 1–3 soft-skill selections, 1–3 desired outcomes, conditional non-participation barriers and motivations (Q4a/Q4b), and multi-select availability.',
+        'Data was collected through the official YSA AMS digital questionnaire. Valid responses include three distinct ranked hard-skill selections, 1–3 soft-skill selections, 1–3 desired outcomes, conditional non-participation barriers and motivations (Q4a/Q4b), and multi-select availability.',
       collectionPeriodSummary: `Reporting Period: ${dataQuality.dateRange.periodLabel}. Earliest included submission: ${
         dataQuality.dateRange.earliestSubmission
           ? new Date(dataQuality.dateRange.earliestSubmission).toLocaleString('en-GB')

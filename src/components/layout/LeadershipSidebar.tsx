@@ -22,11 +22,13 @@ import {
 import { useAuth } from '../../context/AuthContext'
 import { useTheme } from '../../context/ThemeContext'
 import { AppRole, LeadershipRoute } from '../../types/database'
+import { formatIdentityTitle } from '../../lib/identityTitle'
 
 export interface RoleNavAccess {
   isStakeLeader: boolean
   canRecordManualAttendance: boolean
   canAccessGatheringPlace?: boolean
+  canAccessStakeUnits?: boolean
 }
 
 /**
@@ -58,9 +60,12 @@ export function getRolePermittedNavItems(
 
   items.push(
     { id: 'members', label: 'Member Census', icon: Users },
-    { id: 'reports', label: 'Reports & Export', icon: BarChart3 },
-    { id: 'units', label: 'Stake Units', icon: Building2 }
+    { id: 'reports', label: 'Reports & Export', icon: BarChart3 }
   )
+
+  if (access.canAccessStakeUnits !== false) {
+    items.push({ id: 'units', label: 'Stake Units', icon: Building2 })
+  }
 
   // Gathering Place module is visible to authorized Stake leadership (Admin, Stake Presidency, Stake Clerk, Stake YSA Leader)
   if (access.canAccessGatheringPlace) {
@@ -107,6 +112,7 @@ export const LeadershipSidebar: React.FC<LeadershipSidebarProps> = ({
     isStakeLeader,
     canRecordManualAttendance,
     canAccessGatheringPlace,
+    canAccessStakeUnits,
     signOut
   } = useAuth()
   const { theme, toggleTheme } = useTheme()
@@ -148,10 +154,12 @@ export const LeadershipSidebar: React.FC<LeadershipSidebarProps> = ({
   const navItems = getRolePermittedNavItems({
     isStakeLeader,
     canRecordManualAttendance,
-    canAccessGatheringPlace
+    canAccessGatheringPlace,
+    canAccessStakeUnits
   })
 
   const roleDisplay = user?.roles?.[0]?.replace(/_/g, ' ') || 'Leader'
+  const identityName = formatIdentityTitle(user?.fullName, user?.roles)
 
   return (
     <>
@@ -235,7 +243,7 @@ export const LeadershipSidebar: React.FC<LeadershipSidebarProps> = ({
 
         {/* User banner in mobile drawer */}
         <div className="p-3.5 mx-3 mt-3 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl">
-          <p className="text-xs font-semibold text-slate-900 dark:text-white truncate">{user?.fullName || 'Leader'}</p>
+          <p className="text-xs font-semibold text-slate-900 dark:text-white truncate">{identityName}</p>
           <span className="inline-block mt-0.5 text-[10px] uppercase font-mono tracking-wider px-1.5 py-0.5 bg-emerald-100 dark:bg-emerald-950 text-emerald-800 dark:text-emerald-400 rounded">
             {roleDisplay}
           </span>
@@ -396,7 +404,7 @@ export const LeadershipSidebar: React.FC<LeadershipSidebarProps> = ({
           <div className={`flex items-center ${isCollapsed ? 'justify-center' : 'justify-between'} p-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800`}>
             {!isCollapsed ? (
               <div className="min-w-0 pr-2">
-                <p className="text-xs font-semibold text-slate-900 dark:text-white truncate">{user?.fullName || 'Leader'}</p>
+                <p className="text-xs font-semibold text-slate-900 dark:text-white truncate">{identityName}</p>
                 <p className="text-[10px] text-emerald-700 dark:text-emerald-400 font-mono uppercase tracking-wider truncate font-medium">
                   {roleDisplay}
                 </p>
@@ -404,7 +412,7 @@ export const LeadershipSidebar: React.FC<LeadershipSidebarProps> = ({
             ) : (
               <div
                 className="w-8 h-8 rounded-lg bg-emerald-600/10 text-emerald-700 dark:text-emerald-400 font-bold text-xs flex items-center justify-center uppercase font-mono"
-                title={`${user?.fullName || 'Leader'} (${roleDisplay})`}
+                title={`${identityName} (${roleDisplay})`}
               >
                 {user?.fullName?.charAt(0) || 'L'}
               </div>

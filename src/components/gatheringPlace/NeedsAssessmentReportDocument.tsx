@@ -369,7 +369,7 @@ export const NeedsAssessmentReportDocument: React.FC<NeedsAssessmentReportDocume
               <tr>
                 <td className="font-bold">Total Submissions Retrieved</td>
                 <td className="text-center font-mono font-bold">{dq.totalSubmissions}</td>
-                <td>Raw rows in public.gathering_place_assessment_responses for this assessment</td>
+                <td>Submitted assessment responses for this assessment</td>
               </tr>
               <tr>
                 <td className="font-bold">Valid Submissions (Core Constraints Met)</td>
@@ -2058,23 +2058,23 @@ export const NeedsAssessmentReportDocument: React.FC<NeedsAssessmentReportDocume
             APPENDICES
           </span>
           <h2 className="text-lg font-black text-slate-950 uppercase">
-            Technical Appendices, Verified Data Dictionary &amp; Statistical Definitions
+            Report Appendices &amp; Statistical Definitions
           </h2>
         </div>
 
         {/* Appendix A: Verified Data Dictionary */}
         <div className="space-y-2">
           <h3 className="text-xs font-bold uppercase tracking-wider text-slate-900">
-            Appendix A — Verified Questionnaire-to-Database Schema Data Dictionary
+            Appendix A — Questionnaire Response Dictionary
           </h3>
           <table className="w-full text-xs border-collapse">
             <thead>
               <tr>
                 <th style={{ width: '6%' }}>Q#</th>
                 <th style={{ width: '32%' }}>Actual Questionnaire Wording</th>
-                <th style={{ width: '24%' }}>Authoritative Database Column(s)</th>
+                <th style={{ width: '24%' }}>Response Field</th>
                 <th style={{ width: '16%' }}>Response Type</th>
-                <th style={{ width: '22%' }}>Server Validation Constraint</th>
+                <th style={{ width: '22%' }}>Response Requirement</th>
               </tr>
             </thead>
             <tbody>
@@ -2082,11 +2082,11 @@ export const NeedsAssessmentReportDocument: React.FC<NeedsAssessmentReportDocume
                 <tr key={entry.questionId}>
                   <td className="font-mono font-bold">{entry.questionNumber}</td>
                   <td className="font-medium">{entry.questionText}</td>
-                  <td className="font-mono text-[11px] text-emerald-900">
-                    {entry.dbColumns.join(', ')}
+                  <td className="text-[11px] text-emerald-900">
+                    Submitted questionnaire response
                   </td>
-                  <td className="font-mono text-[11px]">{entry.responseType}</td>
-                  <td className="text-[11px] text-slate-700">{entry.validationRule}</td>
+                  <td className="text-[11px]">Questionnaire response</td>
+                  <td className="text-[11px] text-slate-700">Validated submitted answer</td>
                 </tr>
               ))}
             </tbody>

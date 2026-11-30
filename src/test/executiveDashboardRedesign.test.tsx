@@ -26,6 +26,7 @@
 
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen, fireEvent, waitFor } from '@testing-library/react'
+import { formatIdentityTitle } from '../lib/identityTitle'
 import {
   executiveDashboardService,
   resolveDashboardPeriod,
@@ -509,6 +510,21 @@ describe('Executive Dashboard Redesign & Operational Intelligence Suite', () => 
     expect(campDataset.kpis.registeredYsas.value).toBe(1)
     expect(campDataset.kpis.uniqueYsasReached.value).toBe(1)
     expect(campDataset.kpis.totalAttendanceRecords.value).toBe(1)
+  })
+
+  it('formats identity titles consistently before names', () => {
+    expect(formatIdentityTitle('Adebayo Ogunlesi', ['bishop'])).toBe('Bishop Adebayo Ogunlesi')
+    expect(formatIdentityTitle('Tunde Adeyemi', ['branch_president'])).toBe('President Tunde Adeyemi')
+    expect(formatIdentityTitle('Kola Johnson', ['stake_presidency'])).toBe('President Kola Johnson')
+    expect(formatIdentityTitle('Seun Bello', ['system_admin'])).toBe('Brother Seun Bello')
+    expect(formatIdentityTitle('Femi Adekunle', ['ward_clerk'])).toBe('Brother Femi Adekunle')
+    expect(formatIdentityTitle('Lanre Musa', ['ysa_leader'])).toBe('Brother Lanre Musa')
+    expect(formatIdentityTitle('Bishop Adebayo Ogunlesi', ['bishop'])).toBe('Bishop Adebayo Ogunlesi')
+    expect(formatIdentityTitle('President Tunde Adeyemi', ['branch_president'])).toBe('President Tunde Adeyemi')
+    expect(formatIdentityTitle('President Kola Johnson', ['stake_presidency'])).toBe('President Kola Johnson')
+    expect(formatIdentityTitle('Brother Seun Bello', ['system_admin'])).toBe('Brother Seun Bello')
+    expect(formatIdentityTitle('President Adebayo Oyewusi', ['stake_presidency', 'bishop'])).toBe('President Adebayo Oyewusi')
+    expect(formatIdentityTitle('President Bishop Brother Kola Johnson', ['stake_presidency'])).toBe('President Kola Johnson')
   })
 
   it('7. formats leadership role titles accurately across all 8 roles', () => {

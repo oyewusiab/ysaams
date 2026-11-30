@@ -466,6 +466,86 @@ describe('ISSUE 2 — Role-Based Navigation & Authorized Leader Check-In Removal
     expect(access.reportUnitFilter).toBeNull()
   })
 
+  it.each([
+    ['system_admin', 'bishop'],
+    ['stake_presidency', 'branch_president'],
+    ['stake_clerk', 'ward_clerk'],
+    ['ysa_leader', 'branch_clerk']
+  ] as const)(
+    'preserves privileged Stake Units access for mixed-role %s + %s',
+    (privilegedRole, restrictedRole) => {
+      const access = deriveLeadershipAccess([privilegedRole, restrictedRole], makeAssignments(restrictedRole, true))
+      expect(access.canAccessStakeUnits).toBe(true)
+
+      const navItems = getRolePermittedNavItems({
+        isStakeLeader: access.isStakeLeader,
+        canRecordManualAttendance: access.canRecordManualAttendance,
+        canAccessStakeUnits: access.canAccessStakeUnits
+      })
+      expect(navItems.some((item) => item.id === 'units')).toBe(true)
+      expect(isLeadershipRoutePermitted('units', {
+        isStakeLeader: access.isStakeLeader,
+        canRecordManualAttendance: access.canRecordManualAttendance,
+        canAccessStakeUnits: access.canAccessStakeUnits
+      })).toBe(true)
+    }
+  )
+
+  it('fails closed for accounts with no canonical privileged Stake Units role', () => {
+    const access = deriveLeadershipAccess([], [])
+    expect(access.canAccessStakeUnits).toBe(false)
+
+    expect(isLeadershipRoutePermitted('units', {
+      isStakeLeader: access.isStakeLeader,
+      canRecordManualAttendance: access.canRecordManualAttendance,
+      canAccessStakeUnits: access.canAccessStakeUnits
+    })).toBe(false)
+  })
+
+  it.each(['bishop', 'branch_president', 'ward_clerk', 'branch_clerk'] as const)(
+    'hides Stake Units and denies direct route access for %s',
+    (role) => {
+      const access = deriveLeadershipAccess([role], makeAssignments(role, true))
+      expect(access.canAccessStakeUnits).toBe(false)
+
+      const navItems = getRolePermittedNavItems({
+        isStakeLeader: access.isStakeLeader,
+        canRecordManualAttendance: access.canRecordManualAttendance,
+        canAccessStakeUnits: access.canAccessStakeUnits
+      })
+      expect(navItems.some((item) => item.id === 'units')).toBe(false)
+      expect(
+        isLeadershipRoutePermitted('units', {
+          isStakeLeader: access.isStakeLeader,
+          canRecordManualAttendance: access.canRecordManualAttendance,
+          canAccessStakeUnits: access.canAccessStakeUnits
+        })
+      ).toBe(false)
+    }
+  )
+
+  it.each(['system_admin', 'stake_presidency', 'stake_clerk', 'ysa_leader'] as const)(
+    'preserves Stake Units access for %s',
+    (role) => {
+      const access = deriveLeadershipAccess([role], makeAssignments(role, true))
+      expect(access.canAccessStakeUnits).toBe(true)
+
+      const navItems = getRolePermittedNavItems({
+        isStakeLeader: access.isStakeLeader,
+        canRecordManualAttendance: access.canRecordManualAttendance,
+        canAccessStakeUnits: access.canAccessStakeUnits
+      })
+      expect(navItems.some((item) => item.id === 'units')).toBe(true)
+      expect(
+        isLeadershipRoutePermitted('units', {
+          isStakeLeader: access.isStakeLeader,
+          canRecordManualAttendance: access.canRecordManualAttendance,
+          canAccessStakeUnits: access.canAccessStakeUnits
+        })
+      ).toBe(true)
+    }
+  )
+
   it.each(['system_admin', 'stake_presidency', 'ysa_leader'] as const)(
     'preserves Authorized Leader Check-In and operational mutation permissions for %s',
     (role) => {

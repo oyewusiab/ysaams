@@ -2,6 +2,7 @@ import React from 'react'
 import { Shield, Users, LogOut } from 'lucide-react'
 import { useAuth } from '../../context/AuthContext'
 import { useTheme } from '../../context/ThemeContext'
+import { formatIdentityTitle } from '../../lib/identityTitle'
 
 interface NavbarProps {
   currentPath: string
@@ -9,7 +10,7 @@ interface NavbarProps {
 }
 
 export const Navbar: React.FC<NavbarProps> = ({ currentPath, onNavigate }) => {
-  const { user, isAuthenticated, signOut } = useAuth()
+  const { user, roles, isAuthenticated, signOut } = useAuth()
   const { theme } = useTheme()
   const isLeadershipRoute = currentPath.startsWith('/la')
 
@@ -60,7 +61,7 @@ export const Navbar: React.FC<NavbarProps> = ({ currentPath, onNavigate }) => {
               {isAuthenticated && (
                 <div className="flex items-center space-x-2 sm:space-x-3 border-l border-slate-200 dark:border-slate-700 pl-2 sm:pl-3">
                   <div className="text-right">
-                    <p className="text-xs font-semibold text-slate-800 dark:text-slate-200 hidden sm:block">{user?.fullName}</p>
+                    <p className="text-xs font-semibold text-slate-800 dark:text-slate-200 hidden sm:block">{formatIdentityTitle(user?.fullName, roles)}</p>
                     <p className="text-[10px] text-emerald-700 dark:text-emerald-400 uppercase tracking-wider font-mono font-medium">
                       {user?.roles?.[0]?.replace('_', ' ') || 'Leader'}
                     </p>
