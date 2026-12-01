@@ -1,4 +1,6 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest'
+import fs from 'node:fs'
+import path from 'node:path'
 import { render, screen, fireEvent, waitFor } from '@testing-library/react'
 import { deriveLeadershipAccess } from '../context/AuthContext'
 import { normalizeAppRoles } from '../services/authService'
@@ -174,7 +176,9 @@ describe('Feature Two — Participant Duplicate Identification, Comparison & Rec
 
     expect(deriveLeadershipAccess(['bishop'], bishopAssign, false, false, true)).toMatchObject({
       canIdentifyDuplicateParticipants: true,
-      canMergeDuplicateParticipants: false,
+      canMergeDuplicateParticipants: true,
+      canApproveDuplicateRequests: true,
+      canCreateDuplicateApprovalRequests: false,
       canReverseParticipantMerge: false,
       duplicateReconciliationUnitFilter: [OBANTOKO.id]
     })
@@ -182,6 +186,8 @@ describe('Feature Two — Participant Duplicate Identification, Comparison & Rec
     expect(deriveLeadershipAccess(['ward_clerk'], wardClerkAssign, false, false, true)).toMatchObject({
       canIdentifyDuplicateParticipants: true,
       canMergeDuplicateParticipants: false,
+      canApproveDuplicateRequests: false,
+      canCreateDuplicateApprovalRequests: true,
       canReverseParticipantMerge: false,
       duplicateReconciliationUnitFilter: [OBANTOKO.id]
     })
@@ -190,6 +196,35 @@ describe('Feature Two — Participant Duplicate Identification, Comparison & Rec
       canIdentifyDuplicateParticipants: false,
       canMergeDuplicateParticipants: false
     })
+  })
+
+  it('gives Branch Presidents direct unit merge authority and Branch Clerks approval-request authority', () => {
+    const branchId = 'branch-camp'
+    const branchPresident = [{ id: 'ua-bp', userId: 'bp-1', unitId: branchId, assignedRole: 'branch_president' as const, createdAt: '' }]
+    const branchClerk = [{ id: 'ua-bc', userId: 'bc-1', unitId: branchId, assignedRole: 'branch_clerk' as const, createdAt: '' }]
+
+    expect(deriveLeadershipAccess(['branch_president'], branchPresident)).toMatchObject({
+      canMergeDuplicateParticipants: true,
+      canApproveDuplicateRequests: true,
+      canCreateDuplicateApprovalRequests: false
+    })
+    expect(deriveLeadershipAccess(['branch_clerk'], branchClerk)).toMatchObject({
+      canMergeDuplicateParticipants: false,
+      canApproveDuplicateRequests: false,
+      canCreateDuplicateApprovalRequests: true
+    })
+  })
+
+  it('defines additive approval and notification migration with server-side enforcement', () => {
+    const migrationPath = path.resolve(process.cwd(), 'supabase/migrations/20261201000023_survey_lifecycle_and_duplicate_approval_workflow.sql')
+    const sql = fs.readFileSync(migrationPath, 'utf8')
+
+    expect(sql).toContain('participant_duplicate_approval_requests')
+    expect(sql).toContain('user_notifications')
+    expect(sql).toContain('rpc_create_duplicate_approval_request')
+    expect(sql).toContain('rpc_review_duplicate_approval_request')
+    expect(sql).toContain('rpc_list_duplicate_approval_requests')
+    expect(sql).toContain('A requester cannot approve or reject their own request')
   })
 
   it('identifies rearranged names, spelling variants, and member-vs-visitor pairs as suggestions only without auto-merging', () => {
@@ -487,6 +522,7 @@ describe('Feature Two — Participant Duplicate Identification, Comparison & Rec
     vi.spyOn(participantDuplicateService, 'fetchReconciliationDataset').mockResolvedValue([mA, mB, mC])
     vi.spyOn(participantDuplicateService, 'listDuplicateCases').mockResolvedValue([])
     vi.spyOn(participantDuplicateService, 'listMergeEvents').mockResolvedValue([])
+    vi.spyOn(participantDuplicateService, 'listDuplicateApprovalRequests').mockResolvedValue([])
 
     const adminUser: UserProfile = {
       id: 'admin-1',
@@ -595,6 +631,7 @@ describe('Feature Two — Participant Duplicate Identification, Comparison & Rec
     vi.spyOn(participantDuplicateService, 'fetchReconciliationDataset').mockResolvedValue([])
     vi.spyOn(participantDuplicateService, 'listDuplicateCases').mockResolvedValue([])
     vi.spyOn(participantDuplicateService, 'listMergeEvents').mockResolvedValue([])
+    vi.spyOn(participantDuplicateService, 'listDuplicateApprovalRequests').mockResolvedValue([])
 
     render(
       <LeadershipPortalView
@@ -678,6 +715,7 @@ describe('Feature Two — Participant Duplicate Identification, Comparison & Rec
       .mockResolvedValue([])
     vi.spyOn(participantDuplicateService, 'listDuplicateCases').mockResolvedValue([])
     vi.spyOn(participantDuplicateService, 'listMergeEvents').mockResolvedValue([])
+    vi.spyOn(participantDuplicateService, 'listDuplicateApprovalRequests').mockResolvedValue([])
 
     const { unmount } = render(
       <ReportingWorkspace
@@ -695,7 +733,7 @@ describe('Feature Two — Participant Duplicate Identification, Comparison & Rec
     expect(screen.queryByRole('tab', { name: /^Attendance Corrections$/i })).not.toBeInTheDocument()
     expect(screen.getByRole('tab', { name: /^Duplicate Reconciliation$/i })).toBeInTheDocument()
     expect(
-      await screen.findByText(/Scope: Identify & Flag Only \(Merge Gated\)/i)
+      await screen.findByText(/Authorized: Identify, Compare & Execute Merge/i)
     ).toBeInTheDocument()
     expect(fetchDatasetSpy).toHaveBeenCalledWith(
       expect.objectContaining({ unitScopeIds: [OBANTOKO.id] })

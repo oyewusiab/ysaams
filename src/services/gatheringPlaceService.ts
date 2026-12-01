@@ -146,55 +146,28 @@ export const gatheringPlaceService = {
    * Retrieves the active assessment configuration.
    */
   async getActiveAssessment(): Promise<GatheringPlaceAssessment | null> {
-    try {
-      const { data, error } = await supabase
-        .from('gathering_place_assessments')
-        .select('*')
-        .eq('status', 'active')
-        .order('assessment_year', { ascending: false })
-        .limit(1)
-        .maybeSingle()
+    const { data, error } = await supabase.rpc(
+      'get_gathering_place_assessment_status',
+      { p_public_slug: DEFAULT_PUBLIC_SLUG }
+    )
 
-      if (error) {
-        console.warn('getActiveAssessment database query error, fallback:', error.message)
-      }
+    if (error) {
+      throw new Error('Unable to verify the survey status. The survey is unavailable until status can be confirmed.')
+    }
+    if (!data?.verified) {
+      throw new Error('Unable to verify the survey status. The survey is unavailable until status can be confirmed.')
+    }
 
-      if (data) {
-        return {
-          id: data.id,
-          title: data.title,
-          description: data.description,
-          assessmentYear: data.assessment_year,
-          status: data.status as AssessmentStatus,
-          publicSlug: data.public_slug,
-          createdAt: data.created_at,
-          updatedAt: data.updated_at,
-          closedAt: data.closed_at
-        }
-      }
-
-      // Default fallback for initial active 2027 assessment
-      return {
-        id: DEFAULT_ASSESSMENT_ID,
-        title: 'YSA Gathering Place: Skills & Self-Reliance Needs Assessment',
-        description: 'Abeokuta Nigeria Obantoko Stake | 2027 Gathering Place Planning',
-        assessmentYear: 2027,
-        status: 'active',
-        publicSlug: DEFAULT_PUBLIC_SLUG,
-        createdAt: new Date().toISOString(),
-        updatedAt: new Date().toISOString()
-      }
-    } catch {
-      return {
-        id: DEFAULT_ASSESSMENT_ID,
-        title: 'YSA Gathering Place: Skills & Self-Reliance Needs Assessment',
-        description: 'Abeokuta Nigeria Obantoko Stake | 2027 Gathering Place Planning',
-        assessmentYear: 2027,
-        status: 'active',
-        publicSlug: DEFAULT_PUBLIC_SLUG,
-        createdAt: new Date().toISOString(),
-        updatedAt: new Date().toISOString()
-      }
+    return {
+      id: data.assessmentId,
+      title: data.title,
+      description: data.description,
+      assessmentYear: data.assessmentYear,
+      status: data.status as AssessmentStatus,
+      publicSlug: data.publicSlug,
+      createdAt: data.updatedAt || new Date().toISOString(),
+      updatedAt: data.updatedAt,
+      closedAt: data.closedAt
     }
   },
 
@@ -262,35 +235,23 @@ export const gatheringPlaceService = {
     assessmentId: string,
     status: AssessmentStatus
   ): Promise<{ success: boolean; status: AssessmentStatus }> {
-    // Try RPC first for defensive server validation
-    const { data, error: rpcError } = await supabase.rpc(
+    const { data, error } = await supabase.rpc(
       'update_gathering_place_assessment_status',
       {
         p_assessment_id: assessmentId,
-        p_status: status
+        p_status: status,
+        p_reason: status === 'active' ? 'Survey explicitly reopened by an authorized leader.' : 'Survey lifecycle status updated by an authorized leader.'
       }
     )
 
-    if (!rpcError && data?.success) {
-      return { success: true, status }
+    if (error) {
+      throw new Error(error.message)
+    }
+    if (!data?.success) {
+      throw new Error('The survey status update could not be confirmed.')
     }
 
-    // Direct table update fallback if user is authorized under RLS
-    const now = new Date().toISOString()
-    const { error: directError } = await supabase
-      .from('gathering_place_assessments')
-      .update({
-        status,
-        updated_at: now,
-        closed_at: status === 'closed' ? now : null
-      })
-      .eq('id', assessmentId)
-
-    if (directError) {
-      throw new Error(`Failed to update assessment status: ${directError.message}`)
-    }
-
-    return { success: true, status }
+    return { success: true, status: data.status || status }
   },
 
   /**

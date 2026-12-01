@@ -91,6 +91,43 @@ export interface DuplicateCaseRecord {
   updatedAt: string
 }
 
+export type DuplicateApprovalStatus = 'pending' | 'approved' | 'rejected' | 'cancelled' | 'completed'
+export type DuplicateApprovalRequestType = 'unit_clerk' | 'stake_escalation' | 'cross_unit'
+
+export interface DuplicateApprovalRequest {
+  id: string
+  duplicate_case_id: string
+  request_type: DuplicateApprovalRequestType
+  unit_id?: string | null
+  requested_by: string
+  requested_by_role: string
+  reason: string
+  participant_refs: ParticipantRef[]
+  merge_payload?: Record<string, any> | null
+  evidence: Record<string, any>
+  status: DuplicateApprovalStatus
+  reviewed_by?: string | null
+  reviewed_at?: string | null
+  rejection_reason?: string | null
+  merge_event_id?: string | null
+  created_at: string
+  updated_at: string
+}
+
+export interface UserNotification {
+  id: string
+  recipient_user_id: string
+  notification_type: string
+  title: string
+  message: string
+  entity_type?: string | null
+  entity_id?: string | null
+  is_read: boolean
+  read_at?: string | null
+  metadata: Record<string, any>
+  created_at: string
+}
+
 export interface DuplicateSuggestion {
   fingerprint: string
   source: DuplicateIdentificationSource

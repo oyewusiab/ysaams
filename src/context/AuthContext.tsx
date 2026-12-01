@@ -34,6 +34,8 @@ export interface DerivedLeadershipAccess {
   canAccessIndividualAnalytics: boolean
   canIdentifyDuplicateParticipants: boolean
   canMergeDuplicateParticipants: boolean
+  canApproveDuplicateRequests: boolean
+  canCreateDuplicateApprovalRequests: boolean
   canReverseParticipantMerge: boolean
   assignedUnitIds: string[]
   manageableUnitIds: string[]
@@ -236,7 +238,19 @@ export function deriveLeadershipAccess(
   const canMergeDuplicateParticipants =
     isSystemAdmin ||
     roles.includes('stake_presidency') ||
+    ((roles.includes('bishop') || roles.includes('branch_president')) && assignedUnitIds.length > 0) ||
     ((hasYsaLeaderScope || isStakeClerk) && Boolean(canMergeDuplicates))
+
+  const canApproveDuplicateRequests =
+    isSystemAdmin ||
+    roles.includes('stake_presidency') ||
+    ((roles.includes('bishop') || roles.includes('branch_president')) && assignedUnitIds.length > 0)
+
+  const canCreateDuplicateApprovalRequests =
+    roles.includes('ward_clerk') ||
+    roles.includes('branch_clerk') ||
+    roles.includes('stake_clerk') ||
+    roles.includes('ysa_leader')
 
   const canReverseParticipantMerge =
     isSystemAdmin || roles.includes('stake_presidency')
@@ -270,6 +284,8 @@ export function deriveLeadershipAccess(
     canAccessIndividualAnalytics,
     canIdentifyDuplicateParticipants,
     canMergeDuplicateParticipants,
+    canApproveDuplicateRequests,
+    canCreateDuplicateApprovalRequests,
     canReverseParticipantMerge,
     assignedUnitIds,
     manageableUnitIds,

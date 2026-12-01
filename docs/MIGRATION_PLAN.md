@@ -68,3 +68,31 @@ If a migration must be reverted in a development or staging environment:
    DROP TABLE IF EXISTS public.user_profiles CASCADE;
    DROP TABLE IF EXISTS public.stake_units CASCADE;
    ```
+
+---
+
+## 4. Proposed Corrective Migration 23 — Survey & Duplicate Approval Workflow
+
+A separate corrective migration is available for review at:
+`supabase/migrations/20261201000023_survey_lifecycle_and_duplicate_approval_workflow.sql`
+
+It is additive and does not delete existing duplicate reconciliation or attendance data.
+
+### Proposed database changes
+
+1. **Gathering Place lifecycle:** adds close/reopen audit fields to `gathering_place_assessments`, replaces status update authorization with audit-aware RPC behavior, and provides a public status verification RPC.
+2. **Duplicate approvals:** creates `participant_duplicate_approval_requests` for unit-clerk and cross-unit/stake escalation requests, separate from `participant_duplicate_cases`.
+3. **Notifications:** creates `user_notifications` for persistent recipient notifications.
+4. **Merge authority:** extends `can_merge_duplicate_participants` for unit-assigned Bishops and Branch Presidents while preserving existing server-side unit scope checks.
+5. **Approval RPCs:** creates request creation, pending-request listing, notification listing/read, and approval/rejection RPCs.
+
+### RLS and authorization
+
+- Approval requests and notifications use FORCE ROW LEVEL SECURITY and deny direct authenticated writes.
+- Approval and notification actions execute only through SECURITY DEFINER RPCs with explicit role and unit checks.
+- Direct API callers cannot approve their own requests or reconcile outside their unit scope.
+- Pending approval review uses request locks and status validation to prevent duplicate approval execution.
+
+### Execution status
+
+**Not executed against production.** This migration requires explicit review and authorization before execution.

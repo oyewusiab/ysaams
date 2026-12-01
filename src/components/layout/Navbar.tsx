@@ -1,8 +1,9 @@
-import React from 'react'
-import { Shield, Users, LogOut } from 'lucide-react'
+import React, { useEffect, useState } from 'react'
+import { Shield, Users, LogOut, Bell } from 'lucide-react'
 import { useAuth } from '../../context/AuthContext'
 import { useTheme } from '../../context/ThemeContext'
 import { formatIdentityTitle } from '../../lib/identityTitle'
+import { participantDuplicateService } from '../../services/participantDuplicateService'
 
 interface NavbarProps {
   currentPath: string
@@ -13,6 +14,20 @@ export const Navbar: React.FC<NavbarProps> = ({ currentPath, onNavigate }) => {
   const { user, roles, isAuthenticated, signOut } = useAuth()
   const { theme } = useTheme()
   const isLeadershipRoute = currentPath.startsWith('/la')
+  const [unreadNotifications, setUnreadNotifications] = useState(0)
+
+  useEffect(() => {
+    if (!isAuthenticated) return
+    let mounted = true
+    participantDuplicateService.listUserNotifications()
+      .then((notifications) => {
+        if (mounted) setUnreadNotifications(notifications.filter(notification => !notification.is_read).length)
+      })
+      .catch(() => {
+        if (mounted) setUnreadNotifications(0)
+      })
+    return () => { mounted = false }
+  }, [isAuthenticated])
 
   // Public terminal is always light mode; leadership portal respects user dark toggle
   const logoSrc =
@@ -60,6 +75,29 @@ export const Navbar: React.FC<NavbarProps> = ({ currentPath, onNavigate }) => {
 
               {isAuthenticated && (
                 <div className="flex items-center space-x-2 sm:space-x-3 border-l border-slate-200 dark:border-slate-700 pl-2 sm:pl-3">
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      try {
+                        const notifications = await participantDuplicateService.listUserNotifications()
+                        await Promise.all(notifications.filter(n => !n.is_read).map(n => participantDuplicateService.markUserNotificationRead(n.id)))
+                        setUnreadNotifications(0)
+                      } catch {
+                        // Navigation remains available even if notification read status cannot be updated.
+                      }
+                      onNavigate('/la/reports?section=adjustments&subtab=reconciliation')
+                    }}
+                    className="relative p-1.5 text-slate-500 hover:text-emerald-600 dark:text-slate-400 rounded-lg"
+                    aria-label={`${unreadNotifications} pending notifications`}
+                    title="Pending approvals and reconciliation notifications"
+                  >
+                    <Bell className="w-4 h-4" />
+                    {unreadNotifications > 0 && (
+                      <span className="absolute -right-1 -top-1 min-w-4 h-4 px-1 rounded-full bg-emerald-600 text-white text-[9px] font-bold flex items-center justify-center">
+                        {unreadNotifications > 99 ? '99+' : unreadNotifications}
+                      </span>
+                    )}
+                  </button>
                   <div className="text-right">
                     <p className="text-xs font-semibold text-slate-800 dark:text-slate-200 hidden sm:block">{formatIdentityTitle(user?.fullName, roles)}</p>
                     <p className="text-[10px] text-emerald-700 dark:text-emerald-400 uppercase tracking-wider font-mono font-medium">

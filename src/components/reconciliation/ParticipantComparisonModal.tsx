@@ -13,7 +13,8 @@ import {
 } from '../../types/database'
 import {
   computeLocalMergePreview,
-  participantDuplicateService
+  participantDuplicateService,
+  toSqlParticipantRef
 } from '../../services/participantDuplicateService'
 import {
   AlertTriangle,
@@ -305,6 +306,26 @@ export const ParticipantComparisonModal: React.FC<ParticipantComparisonModalProp
         matchReasons,
         submissionNote: reason.trim()
       })
+      const requiresApproval = caller.roles.some(role =>
+        ['ward_clerk', 'branch_clerk', 'stake_clerk', 'ysa_leader'].includes(role)
+      )
+      if (requiresApproval) {
+        await participantDuplicateService.createDuplicateApprovalRequest({
+          duplicateCaseId: res.caseId,
+          reason: reason.trim(),
+          mergePayload: {
+            survivingRef: toSqlParticipantRef(survivingParticipant),
+            duplicateRefs: duplicateParticipants.map(toSqlParticipantRef),
+            fieldSelections: resolvedFieldSelection()
+          },
+          evidence: {
+            participantKeys: participants.map(p => p.key),
+            confidenceScore,
+            confidenceLevel,
+            matchReasons
+          }
+        })
+      }
       if (onFlagged) onFlagged(res.caseId)
       onClose()
     } catch (err: any) {

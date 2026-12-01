@@ -546,6 +546,23 @@ describe('PART C — Removal of Backend Technology References from User-Facing F
     expect(portalSource).not.toContain('Self-signup is disabled. Privileged accounts must be provisioned by a Stake System Administrator.')
   })
 
+  it('uses persisted lifecycle verification and fails closed instead of hardcoded active fallback', () => {
+    const serviceSource = fs.readFileSync(
+      path.resolve(process.cwd(), 'src/services/gatheringPlaceService.ts'),
+      'utf8'
+    )
+    const migrationSource = fs.readFileSync(
+      path.resolve(process.cwd(), 'supabase/migrations/20261201000023_survey_lifecycle_and_duplicate_approval_workflow.sql'),
+      'utf8'
+    )
+
+    expect(serviceSource).toContain("'get_gathering_place_assessment_status'")
+    expect(serviceSource).not.toContain('status: \'active\'')
+    expect(serviceSource).toContain('Unable to verify the survey status')
+    expect(migrationSource).toContain('get_gathering_place_assessment_status')
+    expect(migrationSource).toContain("'verified', FALSE")
+  })
+
   it('uses human-readable report terminology instead of internal table names', () => {
     const reportSource = fs.readFileSync(
       path.resolve(process.cwd(), 'src/components/gatheringPlace/NeedsAssessmentReportDocument.tsx'),

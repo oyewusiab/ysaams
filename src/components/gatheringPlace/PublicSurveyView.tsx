@@ -42,6 +42,7 @@ type SurveyStep = 'intro' | 'about' | 'skills' | 'goals' | 'ideas' | 'availabili
 export const PublicSurveyView: React.FC<PublicSurveyViewProps> = ({ onNavigateHome }) => {
   const [assessment, setAssessment] = useState<GatheringPlaceAssessment | null>(null)
   const [isLoadingAssessment, setIsLoadingAssessment] = useState(true)
+  const [assessmentStatusError, setAssessmentStatusError] = useState<string | null>(null)
   const [currentStep, setCurrentStep] = useState<SurveyStep>('intro')
 
   // Survey Form State
@@ -100,10 +101,15 @@ export const PublicSurveyView: React.FC<PublicSurveyViewProps> = ({ onNavigateHo
       try {
         const active = await gatheringPlaceService.getActiveAssessment()
         if (mounted) {
+          setAssessmentStatusError(null)
           setAssessment(active)
         }
-      } catch (err) {
-        console.error('Failed to load active assessment', err)
+      } catch (err: any) {
+        if (mounted) {
+          setAssessmentStatusError(err?.message || 'Unable to verify the survey status. The survey is currently unavailable.')
+          setAssessment(null)
+        }
+        console.error('Failed to verify assessment lifecycle', err)
       } finally {
         if (mounted) setIsLoadingAssessment(false)
       }
@@ -337,7 +343,10 @@ export const PublicSurveyView: React.FC<PublicSurveyViewProps> = ({ onNavigateHo
   }
 
   const handleFinalSubmit = async () => {
-    if (!assessment) return
+    if (!assessment || assessment.status !== 'active') {
+      setSubmitError('The survey is closed or unavailable. No response was submitted.')
+      return
+    }
 
     const payload: GatheringPlaceSubmissionPayload = {
       assessment_id: assessment.id,
@@ -434,8 +443,21 @@ export const PublicSurveyView: React.FC<PublicSurveyViewProps> = ({ onNavigateHo
     )
   }
 
-  // Handle closed survey state
-  if (assessment && assessment.status === 'closed') {
+  if (assessmentStatusError) {
+    return (
+      <div className="max-w-2xl mx-auto px-4 py-12 sm:py-16">
+        <div className="bg-white border border-slate-200 rounded-3xl p-8 sm:p-10 text-center shadow-xl">
+          <h1 className="text-2xl font-extrabold text-slate-900 mb-3">Survey Temporarily Unavailable</h1>
+          <p className="text-sm text-slate-600 leading-relaxed max-w-lg mx-auto">
+            The YSA Gathering Place Needs Assessment is currently unavailable while its status is verified. Please check again later.
+          </p>
+        </div>
+      </div>
+    )
+  }
+
+  // Handle closed or otherwise unavailable survey states
+  if (assessment && assessment.status !== 'active') {
     return (
       <div className="max-w-2xl mx-auto px-4 py-12 sm:py-16">
         <div className="bg-white border border-slate-200 rounded-3xl p-8 sm:p-10 text-center shadow-xl shadow-slate-200/50">

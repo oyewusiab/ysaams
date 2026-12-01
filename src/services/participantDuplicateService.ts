@@ -11,6 +11,8 @@ import {
   ActivitySession,
   AttendanceRecord,
   DuplicateCaseRecord,
+  DuplicateApprovalRequest,
+  UserNotification,
   DuplicateConfidenceLevel,
   DuplicateMatchReason,
   DuplicateSuggestion,
@@ -1721,6 +1723,61 @@ export const participantDuplicateService = {
     duplicateCasesCache = null
     detectMemoCache.clear()
     return data as { caseId: string; status: string; candidateFingerprint: string }
+  },
+
+  async createDuplicateApprovalRequest(params: {
+    duplicateCaseId: string
+    reason: string
+    mergePayload?: Record<string, any> | null
+    evidence?: Record<string, any>
+  }): Promise<{ success: boolean; requestId: string; status: string }> {
+    const { data, error } = await supabase.rpc('rpc_create_duplicate_approval_request', {
+      p_duplicate_case_id: params.duplicateCaseId,
+      p_reason: params.reason,
+      p_merge_payload: params.mergePayload ?? null,
+      p_evidence: params.evidence ?? {}
+    })
+    if (error) throw new Error(error.message)
+    return {
+      success: Boolean(data?.success),
+      requestId: data?.requestId,
+      status: data?.status
+    }
+  },
+
+  async listDuplicateApprovalRequests(): Promise<DuplicateApprovalRequest[]> {
+    const { data, error } = await supabase.rpc('rpc_list_duplicate_approval_requests')
+    if (error) throw new Error(error.message)
+    return (Array.isArray(data) ? data : []) as DuplicateApprovalRequest[]
+  },
+
+  async reviewDuplicateApprovalRequest(params: {
+    requestId: string
+    decision: 'approved' | 'rejected'
+    rejectionReason?: string
+    mergePayload?: Record<string, any> | null
+  }): Promise<{ success: boolean; status: string; mergeResult?: MergeExecutionResult }> {
+    const { data, error } = await supabase.rpc('rpc_review_duplicate_approval_request', {
+      p_request_id: params.requestId,
+      p_decision: params.decision,
+      p_rejection_reason: params.rejectionReason ?? null,
+      p_merge_payload: params.mergePayload ?? null
+    })
+    if (error) throw new Error(error.message)
+    return data as { success: boolean; status: string; mergeResult?: MergeExecutionResult }
+  },
+
+  async listUserNotifications(): Promise<UserNotification[]> {
+    const { data, error } = await supabase.rpc('rpc_list_user_notifications')
+    if (error) throw new Error(error.message)
+    return (Array.isArray(data) ? data : []) as UserNotification[]
+  },
+
+  async markUserNotificationRead(notificationId: string): Promise<void> {
+    const { error } = await supabase.rpc('rpc_mark_notification_read', {
+      p_notification_id: notificationId
+    })
+    if (error) throw new Error(error.message)
   },
 
   async dismissDuplicateCase(params: {

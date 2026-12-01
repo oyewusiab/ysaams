@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import {
   DuplicateCaseRecord,
+  DuplicateApprovalRequest,
   DuplicateSuggestion,
   GatheringPlaceMonthlyReport,
   ParticipantIdentitySummary,
@@ -32,6 +33,8 @@ interface ParticipantReconciliationWorkspaceProps {
   canIdentifyDuplicateParticipants: boolean
   canMergeDuplicateParticipants: boolean
   canReverseParticipantMerge: boolean
+  canApproveDuplicateRequests?: boolean
+  canCreateDuplicateApprovalRequests?: boolean
   unitScopeIds: string[] | null
   canViewVerifiedContact?: boolean
   reports?: GatheringPlaceMonthlyReport[]
@@ -41,7 +44,7 @@ interface ParticipantReconciliationWorkspaceProps {
   onMergeCompleted?: () => void
 }
 
-type ReconciliationTab = 'suggestions' | 'manual' | 'cases' | 'history'
+type ReconciliationTab = 'suggestions' | 'manual' | 'cases' | 'history' | 'pending'
 
 const EMPTY_KEYS: string[] = []
 const EMPTY_REPORTS: GatheringPlaceMonthlyReport[] = []
@@ -54,6 +57,8 @@ export const ParticipantReconciliationWorkspace: React.FC<
   canIdentifyDuplicateParticipants,
   canMergeDuplicateParticipants,
   canReverseParticipantMerge,
+  canApproveDuplicateRequests = false,
+  canCreateDuplicateApprovalRequests = false,
   unitScopeIds,
   canViewVerifiedContact = false,
   reports = EMPTY_REPORTS,
@@ -68,6 +73,7 @@ export const ParticipantReconciliationWorkspace: React.FC<
   const [participants, setParticipants] = useState<ParticipantIdentitySummary[]>([])
   const [cases, setCases] = useState<DuplicateCaseRecord[]>([])
   const [mergeEvents, setMergeEvents] = useState<ParticipantMergeEventRecord[]>([])
+  const [approvalRequests, setApprovalRequests] = useState<DuplicateApprovalRequest[]>([])
   const [loading, setLoading] = useState(true)
   const [statusBanner, setStatusBanner] = useState<{
     type: 'success' | 'error'
@@ -114,6 +120,8 @@ export const ParticipantReconciliationWorkspace: React.FC<
     useState<ParticipantMergeEventRecord | null>(null)
   const [reversalReason, setReversalReason] = useState('')
   const [reversing, setReversing] = useState(false)
+  const [approvalReasons, setApprovalReasons] = useState<Record<string, string>>({})
+  const [reviewingRequestId, setReviewingRequestId] = useState<string | null>(null)
 
   useEffect(() => {
     const dialog = reversalDialogRef.current
@@ -145,18 +153,20 @@ export const ParticipantReconciliationWorkspace: React.FC<
     }
     setLoading(true)
     try {
-      const [dataset, caseRows, eventRows] = await Promise.all([
+      const [dataset, caseRows, eventRows, approvalRows] = await Promise.all([
         participantDuplicateService.fetchReconciliationDataset({
           unitScopeIds: unitScopeIdsRef.current,
           canViewVerifiedContact,
           units: unitsRef.current
         }),
         participantDuplicateService.listDuplicateCases(),
-        participantDuplicateService.listMergeEvents()
+        participantDuplicateService.listMergeEvents(),
+        participantDuplicateService.listDuplicateApprovalRequests().catch(() => [])
       ])
       setParticipants(dataset)
       setCases(caseRows)
       setMergeEvents(eventRows)
+      setApprovalRequests(approvalRows)
     } catch (err: any) {
       setStatusBanner({
         type: 'error',
@@ -285,14 +295,47 @@ export const ParticipantReconciliationWorkspace: React.FC<
         participants: selectedManualParticipants,
         submissionNote: `Manually submitted by ${caller.fullName} from Participant Reconciliation Workspace.`
       })
+      if (canCreateDuplicateApprovalRequests) {
+        await participantDuplicateService.createDuplicateApprovalRequest({
+          duplicateCaseId: res.caseId,
+          reason: `Manual duplicate reconciliation submitted by ${caller.fullName}.`,
+          evidence: { selectedParticipantKeys: selectedManualParticipants.map(p => p.key) }
+        })
+      }
       setStatusBanner({
         type: 'success',
-        text: `User-submitted duplicate case (${res.caseId.slice(0, 8)}) recorded for review.`
+        text: `User-submitted duplicate case (${res.caseId.slice(0, 8)})${canCreateDuplicateApprovalRequests ? ' submitted for unit approval' : ' recorded for review'}.`
       })
       setSelectedManualKeys([])
       await loadWorkspaceData()
     } catch (err: any) {
       setStatusBanner({ type: 'error', text: err?.message || 'Failed to flag duplicate case.' })
+    }
+  }
+
+  const handleReviewApprovalRequest = async (
+    requestId: string,
+    decision: 'approved' | 'rejected'
+  ) => {
+    try {
+      setReviewingRequestId(requestId)
+      const rejectionReason = decision === 'rejected' ? approvalReasons[requestId] : undefined
+      await participantDuplicateService.reviewDuplicateApprovalRequest({
+        requestId,
+        decision,
+        rejectionReason
+      })
+      setStatusBanner({
+        type: 'success',
+        text: decision === 'approved'
+          ? 'Duplicate reconciliation request approved and completed.'
+          : 'Duplicate reconciliation request rejected.'
+      })
+      await loadWorkspaceData()
+    } catch (err: any) {
+      setStatusBanner({ type: 'error', text: err?.message || 'Unable to review approval request.' })
+    } finally {
+      setReviewingRequestId(null)
     }
   }
 
@@ -424,6 +467,20 @@ export const ParticipantReconciliationWorkspace: React.FC<
           <AlertTriangle className="w-3.5 h-3.5" />
           <span>Flagged &amp; Dismissed Cases ({cases.length})</span>
         </button>
+        {(canApproveDuplicateRequests || canCreateDuplicateApprovalRequests) && (
+          <button
+            type="button"
+            onClick={() => setActiveTab('pending')}
+            className={`px-4 py-2 rounded-xl font-semibold flex items-center gap-1.5 cursor-pointer ${
+              activeTab === 'pending'
+                ? 'bg-indigo-600 text-white'
+                : 'bg-slate-900 border border-slate-800 text-slate-300 hover:bg-slate-800'
+            }`}
+          >
+            <CheckCircle2 className="w-3.5 h-3.5" />
+            <span>Pending Approvals ({approvalRequests.filter(r => r.status === 'pending').length})</span>
+          </button>
+        )}
         <button
           type="button"
           onClick={() => setActiveTab('history')}
@@ -900,7 +957,66 @@ export const ParticipantReconciliationWorkspace: React.FC<
         </div>
       )}
 
-      {/* TAB 4: MERGE HISTORY & CONTROLLED REVERSAL */}
+      {/* TAB 4: PENDING APPROVALS */}
+      {activeTab === 'pending' && (
+        <div className="space-y-3 text-xs">
+          {approvalRequests.filter(request => request.status === 'pending').length === 0 ? (
+            <div className="p-8 text-center rounded-2xl bg-slate-900 border border-slate-800 text-slate-400">
+              No pending duplicate reconciliation requests require action.
+            </div>
+          ) : approvalRequests.filter(request => request.status === 'pending').map(request => (
+            <div key={request.id} className="p-4 rounded-2xl bg-slate-900 border border-slate-800 space-y-3">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div>
+                  <div className="font-bold text-white">Duplicate reconciliation request</div>
+                  <div className="text-[11px] text-slate-400 mt-1">
+                    Request type: {request.request_type.replace('_', ' ')} · Status: Pending
+                  </div>
+                  <div className="text-[11px] text-slate-400 mt-1">
+                    Submitted: {new Date(request.created_at).toLocaleString('en-NG')}
+                  </div>
+                </div>
+                <span className="px-2 py-1 rounded-lg bg-amber-950/50 border border-amber-700 text-amber-300 font-semibold">
+                  Pending
+                </span>
+              </div>
+              <p className="text-slate-300">{request.reason}</p>
+              {canApproveDuplicateRequests ? (
+                <div className="space-y-2">
+                  <textarea
+                    value={approvalReasons[request.id] || ''}
+                    onChange={(event) => setApprovalReasons(prev => ({ ...prev, [request.id]: event.target.value }))}
+                    placeholder="For rejection, enter a reason of at least 5 characters."
+                    className="w-full min-h-20 px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-white"
+                  />
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      disabled={reviewingRequestId === request.id}
+                      onClick={() => handleReviewApprovalRequest(request.id, 'approved')}
+                      className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white font-bold"
+                    >
+                      Approve &amp; Reconcile
+                    </button>
+                    <button
+                      type="button"
+                      disabled={reviewingRequestId === request.id}
+                      onClick={() => handleReviewApprovalRequest(request.id, 'rejected')}
+                      className="px-4 py-2 rounded-lg bg-rose-700 hover:bg-rose-600 disabled:opacity-50 text-white font-bold"
+                    >
+                      Reject
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <p className="text-slate-400">This account can submit or monitor requests but cannot approve them.</p>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* TAB 5: MERGE HISTORY & CONTROLLED REVERSAL */}
       {activeTab === 'history' && (
         <div className="space-y-3 text-xs">
           {mergeEvents.length === 0 ? (

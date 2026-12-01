@@ -135,6 +135,8 @@ export const ReportingWorkspace: React.FC<ReportingWorkspaceProps> = ({
     canIdentifyDuplicateParticipants,
     canMergeDuplicateParticipants,
     canReverseParticipantMerge,
+    canApproveDuplicateRequests,
+    canCreateDuplicateApprovalRequests,
     duplicateReconciliationUnitFilter,
     isStakeLeader,
     isUnitLeader
@@ -875,6 +877,8 @@ export const ReportingWorkspace: React.FC<ReportingWorkspaceProps> = ({
                       canIdentifyDuplicateParticipants={canIdentifyDuplicateParticipants}
                       canMergeDuplicateParticipants={canMergeDuplicateParticipants}
                       canReverseParticipantMerge={canReverseParticipantMerge}
+                      canApproveDuplicateRequests={canApproveDuplicateRequests}
+                      canCreateDuplicateApprovalRequests={canCreateDuplicateApprovalRequests}
                       unitScopeIds={duplicateReconciliationUnitFilter}
                       canViewVerifiedContact={isStakeLeader}
                       reports={gpReportsForReconciliation}
