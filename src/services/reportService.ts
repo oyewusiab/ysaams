@@ -1117,7 +1117,9 @@ export const reportService = {
 
     let query = supabase
       .from('session_visitors')
-      .select('*, stake_units(unit_name), activity_sessions(session_title, session_date)')
+      .select(
+        '*, stake_units!session_visitors_inviting_unit_id_fkey(unit_name), activity_sessions(session_title, session_date)'
+      )
       .order('created_at', { ascending: false })
 
     if (Array.isArray(unitIdFilter)) {
@@ -1126,7 +1128,21 @@ export const reportService = {
       query = query.eq('inviting_unit_id', unitIdFilter)
     }
 
-    const { data, error } = await query
+    let { data, error } = await query
+    if (error && /pgrst|relationship|stake_units/i.test(error.message || '')) {
+      let fallback = supabase
+        .from('session_visitors')
+        .select('*, activity_sessions(session_title, session_date)')
+        .order('created_at', { ascending: false })
+      if (Array.isArray(unitIdFilter)) {
+        fallback = fallback.in('inviting_unit_id', unitIdFilter)
+      } else if (unitIdFilter) {
+        fallback = fallback.eq('inviting_unit_id', unitIdFilter)
+      }
+      const fbRes = await fallback
+      data = fbRes.data
+      error = fbRes.error
+    }
     if (error) throw new Error(error.message)
 
     return (data || [])

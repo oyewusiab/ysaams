@@ -13,6 +13,7 @@ import {
   UserProfile
 } from '../../types/database'
 import { gatheringPlaceReportService } from '../../services/gatheringPlaceReportService'
+import { SearchableSelect } from '../common/SearchableSelect'
 import { AlertTriangle, CheckCircle2, Edit3, Lock, RefreshCw, ShieldAlert, X } from 'lucide-react'
 
 const MONTHS = [
@@ -392,17 +393,17 @@ export const ReportEditModal: React.FC<ReportEditModalProps> = ({
           </div>
           <div>
             <label className="block font-semibold text-slate-300 mb-1">Month</label>
-            <select
-              value={month}
-              onChange={(e) => setMonth(Number(e.target.value))}
+            <SearchableSelect
+              value={String(month)}
+              onChange={(val) => setMonth(Number(val))}
+              ariaLabel="Reporting Month"
+              searchPlaceholder="Search month..."
+              options={MONTHS.map((mName, idx) => ({
+                value: String(idx + 1),
+                label: mName
+              }))}
               className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-white"
-            >
-              {MONTHS.map((mName, idx) => (
-                <option key={mName} value={idx + 1}>
-                  {mName}
-                </option>
-              ))}
-            </select>
+            />
           </div>
           <div>
             <label className="block font-semibold text-slate-300 mb-1">Year</label>

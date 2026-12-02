@@ -13,7 +13,10 @@
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { getRolePermittedNavItems } from '../components/layout/LeadershipSidebar'
+import {
+  getRolePermittedNavItems,
+  getPermittedSettingsTabs
+} from '../components/layout/LeadershipSidebar'
 import { deriveLeadershipAccess } from '../context/AuthContext'
 import {
   calculateIdleState,
@@ -43,142 +46,148 @@ import { resolveLeadershipSubpath, extractSessionCode } from '../App'
 
 describe('Requirement 1 & 5: Responsive Left Sidebar & Permission-Based Navigation', () => {
   it('builds navigation strictly matching effective permissions for all 8 roles', () => {
-    // 1. System Admin: all 9 modules
+    // 1. System Admin: 7 top-level sidebar items; User Governance & Stake Units nested under Settings
     const adminAccess = deriveLeadershipAccess(['system_admin'], [])
-    const adminItems = getRolePermittedNavItems({
+    const adminNav = {
       isStakeLeader: adminAccess.isStakeLeader,
-      canRecordManualAttendance: adminAccess.canRecordManualAttendance
-    })
-    expect(adminItems.map((i) => i.id)).toEqual([
+      canRecordManualAttendance: adminAccess.canRecordManualAttendance,
+      canAccessStakeUnits: adminAccess.canAccessStakeUnits
+    }
+    expect(getRolePermittedNavItems(adminNav).map((i) => i.id)).toEqual([
       'dashboard',
       'activities',
       'attendance',
       'members',
       'reports',
-      'units',
-      'users',
       'audit-logs',
       'settings'
     ])
+    expect(getPermittedSettingsTabs(adminNav).map((t) => t.id)).toEqual(['general', 'users', 'units'])
 
-    // 2. Stake Presidency: all 9 modules
+    // 2. Stake Presidency: 7 top-level sidebar items; User Governance & Stake Units nested under Settings
     const presAccess = deriveLeadershipAccess(['stake_presidency'], [])
-    const presItems = getRolePermittedNavItems({
+    const presNav = {
       isStakeLeader: presAccess.isStakeLeader,
-      canRecordManualAttendance: presAccess.canRecordManualAttendance
-    })
-    expect(presItems.map((i) => i.id)).toEqual([
+      canRecordManualAttendance: presAccess.canRecordManualAttendance,
+      canAccessStakeUnits: presAccess.canAccessStakeUnits
+    }
+    expect(getRolePermittedNavItems(presNav).map((i) => i.id)).toEqual([
       'dashboard',
       'activities',
       'attendance',
       'members',
       'reports',
-      'units',
-      'users',
       'audit-logs',
       'settings'
     ])
+    expect(getPermittedSettingsTabs(presNav).map((t) => t.id)).toEqual(['general', 'users', 'units'])
 
-    // 3. YSA Leader: excludes users and audit-logs
+    // 3. YSA Leader: excludes audit-logs & User Governance; Stake Units under Settings
     const ysaAccess = deriveLeadershipAccess(['ysa_leader'], [
       { id: 'ua-1', userId: 'u1', unitId: 'unit-1', assignedRole: 'ysa_leader', createdAt: '2026-10-01' }
     ])
-    const ysaItems = getRolePermittedNavItems({
+    const ysaNav = {
       isStakeLeader: ysaAccess.isStakeLeader,
-      canRecordManualAttendance: ysaAccess.canRecordManualAttendance
-    })
-    expect(ysaItems.map((i) => i.id)).toEqual([
+      canRecordManualAttendance: ysaAccess.canRecordManualAttendance,
+      canAccessStakeUnits: ysaAccess.canAccessStakeUnits
+    }
+    expect(getRolePermittedNavItems(ysaNav).map((i) => i.id)).toEqual([
       'dashboard',
       'activities',
       'attendance',
       'members',
       'reports',
-      'units',
       'settings'
     ])
+    expect(getPermittedSettingsTabs(ysaNav).map((t) => t.id)).toEqual(['general', 'units'])
 
-    // 4. Bishop: unit-scoped view-only, excludes attendance, users and audit-logs
+    // 4. Bishop: unit-scoped view-only, excludes attendance, users, units and audit-logs
     const bishopAccess = deriveLeadershipAccess(['bishop'], [
       { id: 'ua-2', userId: 'u2', unitId: 'unit-obantoko', assignedRole: 'bishop', createdAt: '2026-10-01' }
     ])
-    const bishopItems = getRolePermittedNavItems({
+    const bishopNav = {
       isStakeLeader: bishopAccess.isStakeLeader,
-      canRecordManualAttendance: bishopAccess.canRecordManualAttendance
-    })
-    expect(bishopItems.map((i) => i.id)).toEqual([
+      canRecordManualAttendance: bishopAccess.canRecordManualAttendance,
+      canAccessStakeUnits: bishopAccess.canAccessStakeUnits
+    }
+    expect(getRolePermittedNavItems(bishopNav).map((i) => i.id)).toEqual([
       'dashboard',
       'activities',
       'members',
       'reports',
-      'units',
       'settings'
     ])
+    expect(getPermittedSettingsTabs(bishopNav).map((t) => t.id)).toEqual(['general'])
 
-    // 5. Branch President: branch-scoped view-only, excludes attendance, users and audit-logs
+    // 5. Branch President: branch-scoped view-only
     const bpAccess = deriveLeadershipAccess(['branch_president'], [
       { id: 'ua-3', userId: 'u3', unitId: 'unit-alabata', assignedRole: 'branch_president', createdAt: '2026-10-01' }
     ])
-    const bpItems = getRolePermittedNavItems({
+    const bpNav = {
       isStakeLeader: bpAccess.isStakeLeader,
-      canRecordManualAttendance: bpAccess.canRecordManualAttendance
-    })
-    expect(bpItems.map((i) => i.id)).toEqual([
+      canRecordManualAttendance: bpAccess.canRecordManualAttendance,
+      canAccessStakeUnits: bpAccess.canAccessStakeUnits
+    }
+    expect(getRolePermittedNavItems(bpNav).map((i) => i.id)).toEqual([
       'dashboard',
       'activities',
       'members',
       'reports',
-      'units',
       'settings'
     ])
+    expect(getPermittedSettingsTabs(bpNav).map((t) => t.id)).toEqual(['general'])
 
-    // 6. Stake Clerk: read-only, excludes attendance, users, and audit-logs (6 items)
+    // 6. Stake Clerk: read-only, Stake Units under Settings
     const scAccess = deriveLeadershipAccess(['stake_clerk'], [])
-    const scItems = getRolePermittedNavItems({
+    const scNav = {
       isStakeLeader: scAccess.isStakeLeader,
-      canRecordManualAttendance: scAccess.canRecordManualAttendance
-    })
-    expect(scItems.map((i) => i.id)).toEqual([
+      canRecordManualAttendance: scAccess.canRecordManualAttendance,
+      canAccessStakeUnits: scAccess.canAccessStakeUnits
+    }
+    expect(getRolePermittedNavItems(scNav).map((i) => i.id)).toEqual([
       'dashboard',
       'activities',
       'members',
       'reports',
-      'units',
       'settings'
     ])
+    expect(getPermittedSettingsTabs(scNav).map((t) => t.id)).toEqual(['general', 'units'])
 
-    // 7. Ward Clerk: read-only, excludes attendance, users, and audit-logs (6 items)
+    // 7. Ward Clerk: read-only, General Settings only
     const wcAccess = deriveLeadershipAccess(['ward_clerk'], [
       { id: 'ua-4', userId: 'u4', unitId: 'unit-camp', assignedRole: 'ward_clerk', createdAt: '2026-10-01' }
     ])
-    const wcItems = getRolePermittedNavItems({
+    const wcNav = {
       isStakeLeader: wcAccess.isStakeLeader,
-      canRecordManualAttendance: wcAccess.canRecordManualAttendance
-    })
-    expect(wcItems.map((i) => i.id)).toEqual([
+      canRecordManualAttendance: wcAccess.canRecordManualAttendance,
+      canAccessStakeUnits: wcAccess.canAccessStakeUnits
+    }
+    expect(getRolePermittedNavItems(wcNav).map((i) => i.id)).toEqual([
       'dashboard',
       'activities',
       'members',
       'reports',
-      'units',
       'settings'
     ])
+    expect(getPermittedSettingsTabs(wcNav).map((t) => t.id)).toEqual(['general'])
 
-    // 8. Branch Clerk: read-only, excludes attendance, users, and audit-logs (6 items)
+    // 8. Branch Clerk: read-only, General Settings only
     const bcAccess = deriveLeadershipAccess(['branch_clerk'], [
       { id: 'ua-5', userId: 'u5', unitId: 'unit-apena', assignedRole: 'branch_clerk', createdAt: '2026-10-01' }
     ])
-    const bcItems = getRolePermittedNavItems({
+    const bcNav = {
       isStakeLeader: bcAccess.isStakeLeader,
-      canRecordManualAttendance: bcAccess.canRecordManualAttendance
-    })
-    expect(bcItems.map((i) => i.id)).toEqual([
+      canRecordManualAttendance: bcAccess.canRecordManualAttendance,
+      canAccessStakeUnits: bcAccess.canAccessStakeUnits
+    }
+    expect(getRolePermittedNavItems(bcNav).map((i) => i.id)).toEqual([
       'dashboard',
       'activities',
       'members',
       'reports',
-      'units',
       'settings'
     ])
+    expect(getPermittedSettingsTabs(bcNav).map((t) => t.id)).toEqual(['general'])
   })
 
   it('preserves all route aliases and rejects unknown leadership subpaths', () => {

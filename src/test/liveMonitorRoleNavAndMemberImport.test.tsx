@@ -7,6 +7,7 @@ import {
 import { deriveLeadershipAccess } from '../context/AuthContext'
 import {
   getRolePermittedNavItems,
+  getPermittedSettingsTabs,
   isLeadershipRoutePermitted,
   RESTRICTED_MANUAL_CHECKIN_ROLES
 } from '../components/layout/LeadershipSidebar'
@@ -472,22 +473,20 @@ describe('ISSUE 2 — Role-Based Navigation & Authorized Leader Check-In Removal
     ['stake_clerk', 'ward_clerk'],
     ['ysa_leader', 'branch_clerk']
   ] as const)(
-    'preserves privileged Stake Units access for mixed-role %s + %s',
+    'preserves privileged Stake Units access under Settings for mixed-role %s + %s',
     (privilegedRole, restrictedRole) => {
       const access = deriveLeadershipAccess([privilegedRole, restrictedRole], makeAssignments(restrictedRole, true))
       expect(access.canAccessStakeUnits).toBe(true)
 
-      const navItems = getRolePermittedNavItems({
+      const navAccess = {
         isStakeLeader: access.isStakeLeader,
         canRecordManualAttendance: access.canRecordManualAttendance,
         canAccessStakeUnits: access.canAccessStakeUnits
-      })
-      expect(navItems.some((item) => item.id === 'units')).toBe(true)
-      expect(isLeadershipRoutePermitted('units', {
-        isStakeLeader: access.isStakeLeader,
-        canRecordManualAttendance: access.canRecordManualAttendance,
-        canAccessStakeUnits: access.canAccessStakeUnits
-      })).toBe(true)
+      }
+      const navItems = getRolePermittedNavItems(navAccess)
+      expect(navItems.some((item) => item.id === 'units')).toBe(false)
+      expect(getPermittedSettingsTabs(navAccess).some((tab) => tab.id === 'units')).toBe(true)
+      expect(isLeadershipRoutePermitted('units', navAccess)).toBe(true)
     }
   )
 
@@ -495,11 +494,13 @@ describe('ISSUE 2 — Role-Based Navigation & Authorized Leader Check-In Removal
     const access = deriveLeadershipAccess([], [])
     expect(access.canAccessStakeUnits).toBe(false)
 
-    expect(isLeadershipRoutePermitted('units', {
+    const navAccess = {
       isStakeLeader: access.isStakeLeader,
       canRecordManualAttendance: access.canRecordManualAttendance,
       canAccessStakeUnits: access.canAccessStakeUnits
-    })).toBe(false)
+    }
+    expect(isLeadershipRoutePermitted('units', navAccess)).toBe(false)
+    expect(getPermittedSettingsTabs(navAccess).some((tab) => tab.id === 'units')).toBe(false)
   })
 
   it.each(['bishop', 'branch_president', 'ward_clerk', 'branch_clerk'] as const)(
@@ -508,41 +509,33 @@ describe('ISSUE 2 — Role-Based Navigation & Authorized Leader Check-In Removal
       const access = deriveLeadershipAccess([role], makeAssignments(role, true))
       expect(access.canAccessStakeUnits).toBe(false)
 
-      const navItems = getRolePermittedNavItems({
+      const navAccess = {
         isStakeLeader: access.isStakeLeader,
         canRecordManualAttendance: access.canRecordManualAttendance,
         canAccessStakeUnits: access.canAccessStakeUnits
-      })
+      }
+      const navItems = getRolePermittedNavItems(navAccess)
       expect(navItems.some((item) => item.id === 'units')).toBe(false)
-      expect(
-        isLeadershipRoutePermitted('units', {
-          isStakeLeader: access.isStakeLeader,
-          canRecordManualAttendance: access.canRecordManualAttendance,
-          canAccessStakeUnits: access.canAccessStakeUnits
-        })
-      ).toBe(false)
+      expect(getPermittedSettingsTabs(navAccess).some((tab) => tab.id === 'units')).toBe(false)
+      expect(isLeadershipRoutePermitted('units', navAccess)).toBe(false)
     }
   )
 
   it.each(['system_admin', 'stake_presidency', 'stake_clerk', 'ysa_leader'] as const)(
-    'preserves Stake Units access for %s',
+    'preserves Stake Units access under Settings for %s',
     (role) => {
       const access = deriveLeadershipAccess([role], makeAssignments(role, true))
       expect(access.canAccessStakeUnits).toBe(true)
 
-      const navItems = getRolePermittedNavItems({
+      const navAccess = {
         isStakeLeader: access.isStakeLeader,
         canRecordManualAttendance: access.canRecordManualAttendance,
         canAccessStakeUnits: access.canAccessStakeUnits
-      })
-      expect(navItems.some((item) => item.id === 'units')).toBe(true)
-      expect(
-        isLeadershipRoutePermitted('units', {
-          isStakeLeader: access.isStakeLeader,
-          canRecordManualAttendance: access.canRecordManualAttendance,
-          canAccessStakeUnits: access.canAccessStakeUnits
-        })
-      ).toBe(true)
+      }
+      const navItems = getRolePermittedNavItems(navAccess)
+      expect(navItems.some((item) => item.id === 'units')).toBe(false)
+      expect(getPermittedSettingsTabs(navAccess).some((tab) => tab.id === 'units')).toBe(true)
+      expect(isLeadershipRoutePermitted('units', navAccess)).toBe(true)
     }
   )
 

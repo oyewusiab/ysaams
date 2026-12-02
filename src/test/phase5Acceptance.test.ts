@@ -13,7 +13,10 @@
 
 import { describe, it, expect, vi } from 'vitest'
 import { deriveLeadershipAccess } from '../context/AuthContext'
-import { getRolePermittedNavItems } from '../components/leadership/LeadershipPortalView'
+import {
+  getRolePermittedNavItems,
+  getPermittedSettingsTabs
+} from '../components/leadership/LeadershipPortalView'
 import { UserUnitAssignment, MemberRecord } from '../types/database'
 import {
   calculateEffectiveLockTime,
@@ -26,51 +29,66 @@ import {
 } from '../lib/exportUtils'
 
 describe('Phase 5 Acceptance: Role-Specific Navigation & Scoping', () => {
-  it('1. System Admin navigation includes all 9 leadership modules', () => {
+  it('1. System Admin navigation includes all 7 top-level leadership modules with User Governance & Stake Units under Settings', () => {
     const access = deriveLeadershipAccess(['system_admin'], [])
-    const items = getRolePermittedNavItems({
+    const navAccess = {
       isStakeLeader: access.isStakeLeader,
-      canRecordManualAttendance: access.canRecordManualAttendance
-    })
+      canRecordManualAttendance: access.canRecordManualAttendance,
+      canAccessStakeUnits: access.canAccessStakeUnits
+    }
+    const items = getRolePermittedNavItems(navAccess)
     const itemIds = items.map(i => i.id)
 
-    expect(items).toHaveLength(9)
+    expect(items).toHaveLength(7)
     expect(itemIds).toEqual([
       'dashboard',
       'activities',
       'attendance',
       'members',
       'reports',
-      'units',
-      'users',
       'audit-logs',
       'settings'
     ])
+    expect(getPermittedSettingsTabs(navAccess).map(t => t.id)).toEqual([
+      'general',
+      'users',
+      'units'
+    ])
   })
 
-  it('2. Stake Presidency navigation includes all 9 leadership modules', () => {
+  it('2. Stake Presidency navigation includes all 7 top-level modules and User Governance + Stake Units under Settings', () => {
     const access = deriveLeadershipAccess(['stake_presidency'], [])
-    const items = getRolePermittedNavItems({
+    const navAccess = {
       isStakeLeader: access.isStakeLeader,
-      canRecordManualAttendance: access.canRecordManualAttendance
-    })
+      canRecordManualAttendance: access.canRecordManualAttendance,
+      canAccessStakeUnits: access.canAccessStakeUnits
+    }
+    const items = getRolePermittedNavItems(navAccess)
     const itemIds = items.map(i => i.id)
 
-    expect(items).toHaveLength(9)
-    expect(itemIds).toContain('users')
+    expect(items).toHaveLength(7)
+    expect(itemIds).not.toContain('users')
+    expect(itemIds).not.toContain('units')
     expect(itemIds).toContain('audit-logs')
     expect(itemIds).toContain('attendance')
+    expect(getPermittedSettingsTabs(navAccess).map(t => t.id)).toEqual([
+      'general',
+      'users',
+      'units'
+    ])
   })
 
-  it('3. YSA Leader navigation excludes user governance and audit logs', () => {
+  it('3. YSA Leader navigation excludes user governance and audit logs, with Stake Units under Settings', () => {
     const unitAssignments: UserUnitAssignment[] = [
       { id: 'ua-1', userId: 'u-ysa', unitId: 'unit-camp', assignedRole: 'ysa_leader', createdAt: '2026-10-01' }
     ]
     const access = deriveLeadershipAccess(['ysa_leader'], unitAssignments)
-    const items = getRolePermittedNavItems({
+    const navAccess = {
       isStakeLeader: access.isStakeLeader,
-      canRecordManualAttendance: access.canRecordManualAttendance
-    })
+      canRecordManualAttendance: access.canRecordManualAttendance,
+      canAccessStakeUnits: access.canAccessStakeUnits
+    }
+    const items = getRolePermittedNavItems(navAccess)
     const itemIds = items.map(i => i.id)
 
     expect(itemIds).toEqual([
@@ -79,22 +97,25 @@ describe('Phase 5 Acceptance: Role-Specific Navigation & Scoping', () => {
       'attendance',
       'members',
       'reports',
-      'units',
       'settings'
     ])
     expect(itemIds).not.toContain('users')
+    expect(itemIds).not.toContain('units')
     expect(itemIds).not.toContain('audit-logs')
+    expect(getPermittedSettingsTabs(navAccess).map(t => t.id)).toEqual(['general', 'units'])
   })
 
-  it('4. Bishop navigation is view-only, restricted to assigned ward, and excludes attendance, governance and audit logs', () => {
+  it('4. Bishop navigation is view-only, restricted to assigned ward, and excludes attendance, governance, units and audit logs', () => {
     const unitAssignments: UserUnitAssignment[] = [
       { id: 'ua-b', userId: 'u-bishop', unitId: 'unit-obantoko', assignedRole: 'bishop', createdAt: '2026-10-01' }
     ]
     const access = deriveLeadershipAccess(['bishop'], unitAssignments)
-    const items = getRolePermittedNavItems({
+    const navAccess = {
       isStakeLeader: access.isStakeLeader,
-      canRecordManualAttendance: access.canRecordManualAttendance
-    })
+      canRecordManualAttendance: access.canRecordManualAttendance,
+      canAccessStakeUnits: access.canAccessStakeUnits
+    }
+    const items = getRolePermittedNavItems(navAccess)
     const itemIds = items.map(i => i.id)
 
     expect(access.canRecordManualAttendance).toBe(false)
@@ -106,12 +127,13 @@ describe('Phase 5 Acceptance: Role-Specific Navigation & Scoping', () => {
       'activities',
       'members',
       'reports',
-      'units',
       'settings'
     ])
     expect(itemIds).not.toContain('attendance')
     expect(itemIds).not.toContain('users')
+    expect(itemIds).not.toContain('units')
     expect(itemIds).not.toContain('audit-logs')
+    expect(getPermittedSettingsTabs(navAccess).map(t => t.id)).toEqual(['general'])
   })
 
   it('5. Branch President navigation is view-only and restricted to assigned branch', () => {
@@ -121,7 +143,8 @@ describe('Phase 5 Acceptance: Role-Specific Navigation & Scoping', () => {
     const access = deriveLeadershipAccess(['branch_president'], unitAssignments)
     const items = getRolePermittedNavItems({
       isStakeLeader: access.isStakeLeader,
-      canRecordManualAttendance: access.canRecordManualAttendance
+      canRecordManualAttendance: access.canRecordManualAttendance,
+      canAccessStakeUnits: access.canAccessStakeUnits
     })
     const itemIds = items.map(i => i.id)
 
@@ -131,34 +154,37 @@ describe('Phase 5 Acceptance: Role-Specific Navigation & Scoping', () => {
     expect(access.reportUnitFilter).toEqual(['unit-alabata'])
     expect(itemIds).not.toContain('attendance')
     expect(itemIds).not.toContain('users')
+    expect(itemIds).not.toContain('units')
     expect(itemIds).not.toContain('audit-logs')
   })
 
-  it('6. Stake Clerk navigation excludes manual attendance check-in, users, and audit logs', () => {
+  it('6. Stake Clerk navigation excludes manual attendance check-in, users, and audit logs, with Stake Units under Settings', () => {
     const access = deriveLeadershipAccess(['stake_clerk'], [])
-    const items = getRolePermittedNavItems({
+    const navAccess = {
       isStakeLeader: access.isStakeLeader,
-      canRecordManualAttendance: access.canRecordManualAttendance
-    })
+      canRecordManualAttendance: access.canRecordManualAttendance,
+      canAccessStakeUnits: access.canAccessStakeUnits
+    }
+    const items = getRolePermittedNavItems(navAccess)
     const itemIds = items.map(i => i.id)
 
     expect(access.hasStakeWideReadAccess).toBe(true)
     expect(access.canRecordManualAttendance).toBe(false)
     expect(access.isClerkRoleOnly).toBe(true)
 
-    // Exactly 6 permitted navigation items
-    expect(items).toHaveLength(6)
+    expect(items).toHaveLength(5)
     expect(itemIds).toEqual([
       'dashboard',
       'activities',
       'members',
       'reports',
-      'units',
       'settings'
     ])
     expect(itemIds).not.toContain('attendance')
     expect(itemIds).not.toContain('users')
+    expect(itemIds).not.toContain('units')
     expect(itemIds).not.toContain('audit-logs')
+    expect(getPermittedSettingsTabs(navAccess).map(t => t.id)).toEqual(['general', 'units'])
   })
 
   it('7. Ward Clerk navigation is read-only and unit-scoped', () => {
@@ -168,7 +194,8 @@ describe('Phase 5 Acceptance: Role-Specific Navigation & Scoping', () => {
     const access = deriveLeadershipAccess(['ward_clerk'], unitAssignments)
     const items = getRolePermittedNavItems({
       isStakeLeader: access.isStakeLeader,
-      canRecordManualAttendance: access.canRecordManualAttendance
+      canRecordManualAttendance: access.canRecordManualAttendance,
+      canAccessStakeUnits: access.canAccessStakeUnits
     })
     const itemIds = items.map(i => i.id)
 
@@ -180,7 +207,6 @@ describe('Phase 5 Acceptance: Role-Specific Navigation & Scoping', () => {
       'activities',
       'members',
       'reports',
-      'units',
       'settings'
     ])
     expect(itemIds).not.toContain('attendance')

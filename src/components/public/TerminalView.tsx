@@ -23,6 +23,7 @@ import {
 } from '../../services/activityService'
 import { StakeUnit, MemberRecord } from '../../types/database'
 import { formatAttendeeFirstName, getActivityWelcomeMessage } from '../../lib/terminalPersonalization'
+import { SearchableSelect } from '../common/SearchableSelect'
 
 interface TerminalViewProps {
   sessionTitle?: string
@@ -493,21 +494,21 @@ export const TerminalView: React.FC<TerminalViewProps> = ({
               {isNonMember ? 'Inviting Ward or Branch (Optional)' : 'Home Ward or Branch (Required)'}
             </label>
             <div className="relative">
-              <Church className="w-5 h-5 absolute left-3.5 top-3.5 text-slate-400 pointer-events-none" />
-              <select
+              <Church className="w-5 h-5 absolute left-3.5 top-3.5 text-slate-400 pointer-events-none z-10" />
+              <SearchableSelect
                 id="unit-select"
                 value={selectedUnit}
-                onChange={(e) => setSelectedUnit(e.target.value)}
+                onChange={(val) => setSelectedUnit(val)}
                 disabled={isSubmitting}
+                theme="light"
+                ariaLabel={isNonMember ? 'Inviting Ward or Branch' : 'Home Ward or Branch'}
+                searchPlaceholder="Search ward or branch..."
+                options={[
+                  { value: '', label: isNonMember ? 'None / Stake Wide' : 'Select your Ward or Branch' },
+                  ...units.map((u) => ({ value: u.id, label: `${u.unitName} (${u.unitType})` }))
+                ]}
                 className="w-full pl-11 pr-4 py-3.5 bg-slate-50/60 focus:bg-white border border-slate-300 focus:border-emerald-600 rounded-2xl text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 text-sm transition shadow-2xs"
-              >
-                <option value="">{isNonMember ? 'None / Stake Wide' : 'Select your Ward or Branch'}</option>
-                {units.map((u) => (
-                  <option key={u.id} value={u.id}>
-                    {u.unitName} ({u.unitType})
-                  </option>
-                ))}
-              </select>
+              />
             </div>
           </div>
 
@@ -521,23 +522,22 @@ export const TerminalView: React.FC<TerminalViewProps> = ({
                 Skill Acquisition Class (Required)
               </label>
               <div className="relative">
-                <BookOpen className="w-5 h-5 absolute left-3.5 top-3.5 text-emerald-600 pointer-events-none" />
-                <select
+                <BookOpen className="w-5 h-5 absolute left-3.5 top-3.5 text-emerald-600 pointer-events-none z-10" />
+                <SearchableSelect
                   id="skill-class-select"
-                  aria-label="Skill Acquisition Class"
-                  aria-required="true"
+                  ariaLabel="Skill Acquisition Class"
+                  ariaRequired="true"
                   value={selectedClass}
-                  onChange={(e) => setSelectedClass(e.target.value)}
+                  onChange={(val) => setSelectedClass(val)}
                   disabled={isSubmitting}
+                  theme="light"
+                  searchPlaceholder="Search skill class..."
+                  options={[
+                    { value: '', label: '-- Select your Skill Acquisition class --' },
+                    ...configuredClasses.map((cls) => ({ value: cls, label: cls }))
+                  ]}
                   className="w-full pl-11 pr-4 py-3.5 bg-slate-50/60 focus:bg-white border border-slate-300 focus:border-emerald-600 rounded-2xl text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 text-sm transition shadow-2xs"
-                >
-                  <option value="">-- Select your Skill Acquisition class --</option>
-                  {configuredClasses.map((cls) => (
-                    <option key={cls} value={cls}>
-                      {cls}
-                    </option>
-                  ))}
-                </select>
+                />
               </div>
               <p className="mt-1.5 text-[11px] text-slate-500">
                 Select the specific Skill Acquisition class you are attending at the Gathering Place today.

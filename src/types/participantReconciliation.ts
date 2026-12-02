@@ -96,10 +96,14 @@ export type DuplicateApprovalRequestType = 'unit_clerk' | 'stake_escalation' | '
 
 export interface DuplicateApprovalRequest {
   id: string
+  reference_code?: string | null
   duplicate_case_id: string
   request_type: DuplicateApprovalRequestType
   unit_id?: string | null
+  unit_name?: string | null
+  case_unit_ids?: string[]
   requested_by: string
+  requested_by_name?: string | null
   requested_by_role: string
   reason: string
   participant_refs: ParticipantRef[]
@@ -107,9 +111,11 @@ export interface DuplicateApprovalRequest {
   evidence: Record<string, any>
   status: DuplicateApprovalStatus
   reviewed_by?: string | null
+  reviewed_by_name?: string | null
   reviewed_at?: string | null
   rejection_reason?: string | null
   merge_event_id?: string | null
+  can_approve?: boolean
   created_at: string
   updated_at: string
 }

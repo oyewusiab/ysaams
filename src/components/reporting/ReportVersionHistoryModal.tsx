@@ -10,6 +10,7 @@ import {
   gatheringPlaceReportService
 } from '../../services/gatheringPlaceReportService'
 import { ArrowRight, GitBranch, History, ShieldAlert, X } from 'lucide-react'
+import { SearchableSelect } from '../common/SearchableSelect'
 
 interface ReportVersionHistoryModalProps {
   isOpen: boolean
@@ -254,31 +255,33 @@ export const ReportVersionHistoryModal: React.FC<ReportVersionHistoryModalProps>
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="font-bold text-white">Compare Report Versions</div>
               <div className="flex flex-wrap items-center gap-2">
-                <select
-                  aria-label="Base version"
-                  value={baseVersionId}
-                  onChange={(e) => setBaseVersionId(e.target.value)}
-                  className="px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-white"
-                >
-                  {versions.map((v) => (
-                    <option key={v.id} value={v.id}>
-                      v{v.version} ({v.status})
-                    </option>
-                  ))}
-                </select>
+                <div className="min-w-[150px]">
+                  <SearchableSelect
+                    ariaLabel="Base version"
+                    value={baseVersionId}
+                    onChange={(val) => setBaseVersionId(val)}
+                    searchPlaceholder="Search versions..."
+                    options={versions.map((v) => ({
+                      value: v.id,
+                      label: `v${v.version} (${v.status})`
+                    }))}
+                    className="w-full px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-white"
+                  />
+                </div>
                 <ArrowRight className="w-4 h-4 text-slate-500" />
-                <select
-                  aria-label="Target version"
-                  value={targetVersionId}
-                  onChange={(e) => setTargetVersionId(e.target.value)}
-                  className="px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-white"
-                >
-                  {versions.map((v) => (
-                    <option key={v.id} value={v.id}>
-                      v{v.version} ({v.status})
-                    </option>
-                  ))}
-                </select>
+                <div className="min-w-[150px]">
+                  <SearchableSelect
+                    ariaLabel="Target version"
+                    value={targetVersionId}
+                    onChange={(val) => setTargetVersionId(val)}
+                    searchPlaceholder="Search versions..."
+                    options={versions.map((v) => ({
+                      value: v.id,
+                      label: `v${v.version} (${v.status})`
+                    }))}
+                    className="w-full px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-white"
+                  />
+                </div>
               </div>
             </div>
 

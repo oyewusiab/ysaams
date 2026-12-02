@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react'
+import { SearchableSelect } from '../common/SearchableSelect'
 import {
   BarChart3,
   Users,
@@ -439,66 +440,70 @@ export const IndividualParticipationAnalyticsView: React.FC<
           </div>
           <div>
             <label className="block text-slate-400 mb-1">Ward / Branch</label>
-            <select
+            <SearchableSelect
               value={criteria.unitIds[0] || ''}
-              onChange={(e) =>
+              onChange={(val) =>
                 setCriteria((prev) => ({
                   ...prev,
-                  unitIds: e.target.value ? [e.target.value] : []
+                  unitIds: val ? [val] : []
                 }))
               }
+              ariaLabel="Ward or Branch"
+              searchPlaceholder="Search ward or branch..."
+              options={[
+                ...(scope.allowedUnits.length > 1
+                  ? [{ value: '', label: 'All Authorized Units' }]
+                  : []),
+                ...scope.allowedUnits.map((u) => ({
+                  value: u.id,
+                  label: `${u.unitName} (${u.unitType})`
+                }))
+              ]}
               className="w-full px-2.5 py-1.5 bg-slate-950 border border-slate-700 rounded-lg text-white"
-            >
-              {scope.allowedUnits.length > 1 && <option value="">All Authorized Units</option>}
-              {scope.allowedUnits.map((u) => (
-                <option key={u.id} value={u.id}>
-                  {u.unitName} ({u.unitType})
-                </option>
-              ))}
-            </select>
+            />
           </div>
           <div>
             <label className="block text-slate-400 mb-1">Activity</label>
-            <select
+            <SearchableSelect
               value={criteria.activityIds[0] || 'all'}
-              onChange={(e) =>
+              onChange={(val) =>
                 setCriteria((prev) => ({
                   ...prev,
-                  activityIds: e.target.value === 'all' ? [] : [e.target.value]
+                  activityIds: val === 'all' ? [] : [val]
                 }))
               }
+              ariaLabel="Activity"
+              clearValue="all"
+              searchPlaceholder="Search activities..."
+              options={[
+                { value: 'all', label: 'All Activities' },
+                ...activities.map((a) => ({ value: a.id, label: a.title }))
+              ]}
               className="w-full px-2.5 py-1.5 bg-slate-950 border border-slate-700 rounded-lg text-white"
-            >
-              <option value="all">All Activities</option>
-              {activities.map((a) => (
-                <option key={a.id} value={a.id}>
-                  {a.title}
-                </option>
-              ))}
-            </select>
+            />
           </div>
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
           <div>
             <label className="block text-slate-400 mb-1">Class / Group</label>
-            <select
+            <SearchableSelect
               value={criteria.classNames[0] || 'all'}
-              onChange={(e) =>
+              onChange={(val) =>
                 setCriteria((prev) => ({
                   ...prev,
-                  classNames: e.target.value === 'all' ? [] : [e.target.value]
+                  classNames: val === 'all' ? [] : [val]
                 }))
               }
+              ariaLabel="Class or Group"
+              clearValue="all"
+              searchPlaceholder="Search classes..."
+              options={[
+                { value: 'all', label: 'All Classes / Groups' },
+                ...availableClasses.map((cls) => ({ value: cls, label: cls }))
+              ]}
               className="w-full px-2.5 py-1.5 bg-slate-950 border border-slate-700 rounded-lg text-white"
-            >
-              <option value="all">All Classes / Groups</option>
-              {availableClasses.map((cls) => (
-                <option key={cls} value={cls}>
-                  {cls}
-                </option>
-              ))}
-            </select>
+            />
           </div>
           <div>
             <label className="block text-slate-400 mb-1">Classification</label>

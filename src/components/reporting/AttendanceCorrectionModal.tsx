@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react'
+import { SearchableSelect } from '../common/SearchableSelect'
 import {
   X,
   ShieldAlert,
@@ -444,22 +445,24 @@ export const AttendanceCorrectionModal: React.FC<AttendanceCorrectionModalProps>
                 <label className="block text-slate-300 font-semibold mb-1">
                   1. Activity Session
                 </label>
-                <select
+                <SearchableSelect
                   value={selectedSessionId}
-                  onChange={(e) => {
-                    setSelectedSessionId(e.target.value)
+                  onChange={(val) => {
+                    setSelectedSessionId(val)
                     setSelectedRecordId('')
                   }}
-                  className="w-full px-3 py-2 bg-slate-950 border border-slate-700 rounded-lg text-white"
+                  ariaLabel="Activity Session"
+                  searchPlaceholder="Search activity sessions..."
                   required
-                >
-                  <option value="">Select session...</option>
-                  {eligibleSessions.map((s) => (
-                    <option key={s.id} value={s.id}>
-                      {s.sessionDate} — {s.sessionTitle}
-                    </option>
-                  ))}
-                </select>
+                  options={[
+                    { value: '', label: 'Select session...' },
+                    ...eligibleSessions.map((s) => ({
+                      value: s.id,
+                      label: `${s.sessionDate} — ${s.sessionTitle}`
+                    }))
+                  ]}
+                  className="w-full px-3 py-2 bg-slate-950 border border-slate-700 rounded-lg text-white"
+                />
               </div>
 
               <div>
@@ -484,30 +487,34 @@ export const AttendanceCorrectionModal: React.FC<AttendanceCorrectionModalProps>
               <label className="block text-slate-300 font-semibold mb-1">
                 3. Incorrect Attendance Entry
               </label>
-              <select
+              <SearchableSelect
                 value={selectedRecordId}
-                onChange={(e) => setSelectedRecordId(e.target.value)}
-                className="w-full px-3 py-2 bg-slate-950 border border-slate-700 rounded-lg text-white"
+                onChange={(val) => setSelectedRecordId(val)}
+                ariaLabel="Incorrect Attendance Entry"
+                searchPlaceholder="Search attendance entries..."
                 required
                 disabled={!selectedSessionId}
-              >
-                <option value="">
-                  {selectedSessionId ? 'Select attendance entry...' : 'Choose session first'}
-                </option>
-                {recordKind === 'member_attendance'
-                  ? activeSessionMemberRecords.map((r) => (
-                      <option key={r.id} value={r.id}>
-                        {r.attendeeName} — {r.unitName || 'Unit'}
-                        {r.selectedClass ? ` (${r.selectedClass})` : ''}
-                      </option>
-                    ))
-                  : activeSessionVisitorRecords.map((v) => (
-                      <option key={v.id} value={v.id}>
-                        {v.fullName} — {v.invitingUnitName || 'Visitor'}
-                        {v.selectedClass ? ` (${v.selectedClass})` : ''}
-                      </option>
-                    ))}
-              </select>
+                options={[
+                  {
+                    value: '',
+                    label: selectedSessionId ? 'Select attendance entry...' : 'Choose session first'
+                  },
+                  ...(recordKind === 'member_attendance'
+                    ? activeSessionMemberRecords.map((r) => ({
+                        value: r.id,
+                        label: `${r.attendeeName} — ${r.unitName || 'Unit'}${
+                          r.selectedClass ? ` (${r.selectedClass})` : ''
+                        }`
+                      }))
+                    : activeSessionVisitorRecords.map((v) => ({
+                        value: v.id,
+                        label: `${v.fullName} — ${v.invitingUnitName || 'Visitor'}${
+                          v.selectedClass ? ` (${v.selectedClass})` : ''
+                        }`
+                      })))
+                ]}
+                className="w-full px-3 py-2 bg-slate-950 border border-slate-700 rounded-lg text-white"
+              />
             </div>
 
             {selectedSourceSummary && (
@@ -550,19 +557,21 @@ export const AttendanceCorrectionModal: React.FC<AttendanceCorrectionModalProps>
                 <label className="block text-slate-300 font-semibold mb-1">
                   Target Ward / Branch
                 </label>
-                <select
+                <SearchableSelect
                   value={targetUnitId}
-                  onChange={(e) => setTargetUnitId(e.target.value)}
-                  className="w-full px-3 py-2 bg-slate-950 border border-slate-700 rounded-lg text-white"
+                  onChange={(val) => setTargetUnitId(val)}
+                  ariaLabel="Target Ward or Branch"
+                  searchPlaceholder="Search ward or branch..."
                   required={correctionType === 'unit_reassignment'}
-                >
-                  <option value="">Keep current / choose Ward or Branch...</option>
-                  {units.map((u) => (
-                    <option key={u.id} value={u.id}>
-                      {u.unitName} ({u.unitType})
-                    </option>
-                  ))}
-                </select>
+                  options={[
+                    { value: '', label: 'Keep current / choose Ward or Branch...' },
+                    ...units.map((u) => ({
+                      value: u.id,
+                      label: `${u.unitName} (${u.unitType})`
+                    }))
+                  ]}
+                  className="w-full px-3 py-2 bg-slate-950 border border-slate-700 rounded-lg text-white"
+                />
               </div>
             )}
 
@@ -598,19 +607,21 @@ export const AttendanceCorrectionModal: React.FC<AttendanceCorrectionModalProps>
                   onChange={(e) => setMemberSearch(e.target.value)}
                   className="w-full px-3 py-1.5 bg-slate-950 border border-slate-700 rounded-lg text-white"
                 />
-                <select
+                <SearchableSelect
                   value={targetMemberId}
-                  onChange={(e) => setTargetMemberId(e.target.value)}
-                  className="w-full px-3 py-2 bg-slate-950 border border-slate-700 rounded-lg text-white"
+                  onChange={(val) => setTargetMemberId(val)}
+                  ariaLabel="Target Registered Member"
+                  searchPlaceholder="Search registered members..."
                   required
-                >
-                  <option value="">Select registered member...</option>
-                  {filteredMembers.map((m) => (
-                    <option key={m.id} value={m.id}>
-                      {m.fullName} — {m.homeUnitName || unitMap.get(m.homeUnitId) || 'Unit'}
-                    </option>
-                  ))}
-                </select>
+                  options={[
+                    { value: '', label: 'Select registered member...' },
+                    ...filteredMembers.map((m) => ({
+                      value: m.id,
+                      label: `${m.fullName} — ${m.homeUnitName || unitMap.get(m.homeUnitId) || 'Unit'}`
+                    }))
+                  ]}
+                  className="w-full px-3 py-2 bg-slate-950 border border-slate-700 rounded-lg text-white"
+                />
               </div>
             )}
 

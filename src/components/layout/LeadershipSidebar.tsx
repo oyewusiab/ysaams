@@ -5,8 +5,6 @@ import {
   ClipboardCheck,
   Users,
   BarChart3,
-  Building2,
-  UserCog,
   FileText,
   Settings,
   ChevronLeft,
@@ -21,7 +19,7 @@ import {
 } from 'lucide-react'
 import { useAuth } from '../../context/AuthContext'
 import { useTheme } from '../../context/ThemeContext'
-import { AppRole, LeadershipRoute } from '../../types/database'
+import { AppRole, LeadershipRoute, SettingsTabId } from '../../types/database'
 import { formatIdentityTitle } from '../../lib/identityTitle'
 
 export interface RoleNavAccess {
@@ -29,6 +27,11 @@ export interface RoleNavAccess {
   canRecordManualAttendance: boolean
   canAccessGatheringPlace?: boolean
   canAccessStakeUnits?: boolean
+}
+
+export interface SettingsTabDefinition {
+  id: SettingsTabId
+  label: string
 }
 
 /**
@@ -42,6 +45,31 @@ export const RESTRICTED_MANUAL_CHECKIN_ROLES: readonly AppRole[] = [
   'branch_clerk',
   'stake_clerk'
 ]
+
+/**
+ * Returns the Settings sub-sections permitted for the authenticated user's roles.
+ * - General Settings: all authenticated leaders
+ * - User Governance: strictly system_admin and stake_presidency (isStakeLeader)
+ * - Stake Units: strictly system_admin, stake_presidency, stake_clerk, and ysa_leader (canAccessStakeUnits)
+ *   Strictly hidden and denied for bishop, branch_president, ward_clerk, and branch_clerk.
+ */
+export function getPermittedSettingsTabs(access: RoleNavAccess): SettingsTabDefinition[] {
+  const tabs: SettingsTabDefinition[] = [{ id: 'general', label: 'General Settings' }]
+
+  if (access.isStakeLeader) {
+    tabs.push({ id: 'users', label: 'User Governance' })
+  }
+
+  if (access.canAccessStakeUnits === true) {
+    tabs.push({ id: 'units', label: 'Stake Units' })
+  }
+
+  return tabs
+}
+
+export function isSettingsTabPermitted(tab: SettingsTabId, access: RoleNavAccess): boolean {
+  return getPermittedSettingsTabs(access).some((item) => item.id === tab)
+}
 
 export function getRolePermittedNavItems(
   access: RoleNavAccess
@@ -63,21 +91,15 @@ export function getRolePermittedNavItems(
     { id: 'reports', label: 'Reports & Export', icon: BarChart3 }
   )
 
-  if (access.canAccessStakeUnits !== false) {
-    items.push({ id: 'units', label: 'Stake Units', icon: Building2 })
-  }
-
   // Gathering Place module is visible to authorized Stake leadership (Admin, Stake Presidency, Stake Clerk, Stake YSA Leader)
   if (access.canAccessGatheringPlace) {
     items.push({ id: 'gathering-place', label: 'Gathering Place', icon: Compass })
   }
 
-  // Governance and audit logs are strictly restricted to stake presidency and system admin
+  // Audit trail is strictly restricted to stake presidency and system admin.
+  // User Governance and Stake Units now live under Settings with their existing role guards preserved.
   if (access.isStakeLeader) {
-    items.push(
-      { id: 'users', label: 'User Governance', icon: UserCog },
-      { id: 'audit-logs', label: 'Audit Trail', icon: FileText }
-    )
+    items.push({ id: 'audit-logs', label: 'Audit Trail', icon: FileText })
   }
 
   items.push({ id: 'settings', label: 'Settings', icon: Settings })
@@ -90,6 +112,8 @@ export function isLeadershipRoutePermitted(
   access: RoleNavAccess
 ): boolean {
   if (subpath === 'not-found') return true
+  if (subpath === 'users') return Boolean(access.isStakeLeader)
+  if (subpath === 'units') return access.canAccessStakeUnits === true
   const permittedItems = getRolePermittedNavItems(access)
   return permittedItems.some((item) => item.id === subpath)
 }
@@ -252,7 +276,9 @@ export const LeadershipSidebar: React.FC<LeadershipSidebarProps> = ({
         <nav className="flex-1 overflow-y-auto p-3 space-y-1" aria-label="Leadership Navigation">
           {navItems.map((item) => {
             const Icon = item.icon
-            const isActive = currentSubpath === item.id
+            const isActive =
+              currentSubpath === item.id ||
+              (item.id === 'settings' && (currentSubpath === 'units' || currentSubpath === 'users'))
             return (
               <button
                 key={item.id}
@@ -361,7 +387,9 @@ export const LeadershipSidebar: React.FC<LeadershipSidebarProps> = ({
         <nav className="flex-1 overflow-y-auto px-2.5 py-4 space-y-1" aria-label="Leadership Navigation">
           {navItems.map((item) => {
             const Icon = item.icon
-            const isActive = currentSubpath === item.id
+            const isActive =
+              currentSubpath === item.id ||
+              (item.id === 'settings' && (currentSubpath === 'units' || currentSubpath === 'users'))
             return (
               <button
                 key={item.id}

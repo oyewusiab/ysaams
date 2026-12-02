@@ -58,6 +58,7 @@ import {
 } from '../../lib/timezone'
 import { humanizeErrorMessage } from '../../lib/errorUtils'
 import { formatIdentityTitle } from '../../lib/identityTitle'
+import { participantDuplicateService } from '../../services/participantDuplicateService'
 
 export interface ExecutiveDashboardViewProps {
   onNavigateSubpath: (subpath: LeadershipRoute) => void
@@ -178,8 +179,45 @@ export const ExecutiveDashboardView: React.FC<ExecutiveDashboardViewProps> = ({
     canRecordManualAttendance,
     canAccessGatheringPlace,
     canAccessStakeUnits,
+    canApproveDuplicateRequests,
     reportUnitFilter
   } = useAuth()
+
+  const [pendingApprovalsCount, setPendingApprovalsCount] = useState<number>(0)
+
+  useEffect(() => {
+    if (!canApproveDuplicateRequests || !user?.id) {
+      setPendingApprovalsCount(0)
+      return
+    }
+    let mounted = true
+    const loadPending = async () => {
+      try {
+        const list = await participantDuplicateService.listDuplicateApprovalRequests()
+        if (!mounted) return
+        const actionable = (Array.isArray(list) ? list : []).filter(
+          (r) =>
+            r.status === 'pending' &&
+            r.requested_by !== user.id &&
+            r.can_approve !== false
+        ).length
+        setPendingApprovalsCount(actionable)
+      } catch {
+        // Non-blocking
+      }
+    }
+    void loadPending()
+    const onRefresh = () => void loadPending()
+    if (typeof window !== 'undefined') {
+      window.addEventListener('ysaams:notifications-updated', onRefresh)
+    }
+    return () => {
+      mounted = false
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('ysaams:notifications-updated', onRefresh)
+      }
+    }
+  }, [canApproveDuplicateRequests, user?.id])
 
   const [periodFilter, setPeriodFilter] = useState<DashboardPeriodFilter>(() => ({
     periodType: 'this_month',
@@ -607,6 +645,43 @@ export const ExecutiveDashboardView: React.FC<ExecutiveDashboardViewProps> = ({
               <span>Open Live Monitor</span>
             </button>
           </div>
+        </div>
+      )}
+
+      {/* Pending Approvals Callout for Authorized Approvers */}
+      {canApproveDuplicateRequests && pendingApprovalsCount > 0 && (
+        <div
+          className="p-4 rounded-2xl bg-amber-950/60 border border-amber-700/70 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs"
+          data-testid="dashboard-pending-approvals-banner"
+        >
+          <div className="flex items-center gap-3">
+            <div className="p-2.5 bg-amber-900/70 text-amber-300 rounded-xl border border-amber-700/60">
+              <ClipboardCheck className="w-5 h-5" />
+            </div>
+            <div>
+              <span className="text-[10px] uppercase font-bold text-amber-300 tracking-wider">
+                Approval Action Required
+              </span>
+              <h2 className="text-sm font-bold text-white mt-0.5">
+                {pendingApprovalsCount} pending duplicate reconciliation{' '}
+                {pendingApprovalsCount === 1 ? 'request awaits' : 'requests await'} your review
+              </h2>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() =>
+              onOpenReportWithOptions({
+                section: 'adjustments',
+                adjustmentsSubtab: 'reconciliation',
+                reconciliationTab: 'pending'
+              })
+            }
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-amber-500 hover:bg-amber-400 text-slate-950 rounded-xl text-xs font-bold shadow-xs transition cursor-pointer"
+          >
+            <ClipboardCheck className="w-3.5 h-3.5" />
+            <span>Review Pending Approvals</span>
+          </button>
         </div>
       )}
 

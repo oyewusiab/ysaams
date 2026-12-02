@@ -50,8 +50,9 @@ import { GatheringPlaceMonthlyReportWorkspace } from './GatheringPlaceMonthlyRep
 import { UnitLeaderGatheringPlaceReportsView } from './UnitLeaderGatheringPlaceReportsView'
 import { IndividualParticipationAnalyticsView } from './IndividualParticipationAnalyticsView'
 import { ParticipantReconciliationWorkspace } from '../reconciliation/ParticipantReconciliationWorkspace'
+import { SearchableSelect } from '../common/SearchableSelect'
 import { gatheringPlaceReportService } from '../../services/gatheringPlaceReportService'
-import { GatheringPlaceMonthlyReport, UserProfile } from '../../types/database'
+import { GatheringPlaceMonthlyReport, ReconciliationTabId, UserProfile } from '../../types/database'
 
 interface ReportingWorkspaceProps {
   units: StakeUnit[]
@@ -62,6 +63,8 @@ interface ReportingWorkspaceProps {
   initialSection?: 'standard' | 'gathering_place' | 'individual_analytics' | 'adjustments'
   initialAdjustmentsSubtab?: 'adjustments' | 'corrections' | 'reconciliation'
   reconciliationLaunchContext?: {
+    reconciliationTab?: ReconciliationTabId
+    focusRequestId?: string
     searchQuery?: string
     selectedKeys?: string[]
     selectedUnitIds?: string[]
@@ -194,6 +197,8 @@ export const ReportingWorkspace: React.FC<ReportingWorkspaceProps> = ({
   }, [activeReportSection, activeAdjustmentsSubtab])
 
   const [internalReconciliationContext, setInternalReconciliationContext] = useState<{
+    reconciliationTab?: ReconciliationTabId
+    focusRequestId?: string
     searchQuery?: string
     selectedKeys?: string[]
     nonce?: number
@@ -882,6 +887,8 @@ export const ReportingWorkspace: React.FC<ReportingWorkspaceProps> = ({
                       unitScopeIds={duplicateReconciliationUnitFilter}
                       canViewVerifiedContact={isStakeLeader}
                       reports={gpReportsForReconciliation}
+                      initialTab={internalReconciliationContext.reconciliationTab}
+                      focusRequestId={internalReconciliationContext.focusRequestId || null}
                       initialSearchQuery={internalReconciliationContext.searchQuery}
                       initialSelectedKeys={internalReconciliationContext.selectedKeys}
                       launchKey={internalReconciliationContext.nonce}
@@ -1195,18 +1202,20 @@ export const ReportingWorkspace: React.FC<ReportingWorkspaceProps> = ({
                     <option key={yr} value={yr}>{yr}</option>
                   ))}
                 </select>
-                <select
-                  aria-label="Month"
-                  value={criteria.month || 1}
-                  onChange={(e) => setCriteria(prev => ({ ...prev, month: Number(e.target.value) }))}
-                  className="w-1/2 px-2.5 py-2 bg-slate-950 border border-slate-800 rounded-lg text-xs text-white"
-                >
-                  {Array.from({ length: 12 }, (_, i) => i + 1).map(m => (
-                    <option key={m} value={m}>
-                      {new Date(2026, m - 1, 1).toLocaleString('en-US', { month: 'short' })}
-                    </option>
-                  ))}
-                </select>
+                <div className="w-1/2">
+                  <SearchableSelect
+                    ariaLabel="Month"
+                    value={String(criteria.month || 1)}
+                    onChange={(val) => setCriteria(prev => ({ ...prev, month: Number(val) }))}
+                    searchPlaceholder="Search month..."
+                    options={Array.from({ length: 12 }, (_, i) => i + 1).map((m) => ({
+                      value: String(m),
+                      label: new Date(2026, m - 1, 1).toLocaleString('en-US', { month: 'short' }),
+                      searchText: new Date(2026, m - 1, 1).toLocaleString('en-US', { month: 'long' })
+                    }))}
+                    className="w-full px-2.5 py-2 bg-slate-950 border border-slate-800 rounded-lg text-xs text-white"
+                  />
+                </div>
               </div>
             )}
 
@@ -1379,35 +1388,44 @@ export const ReportingWorkspace: React.FC<ReportingWorkspaceProps> = ({
               <div className="space-y-2">
                 <div>
                   <span className="text-[11px] text-slate-400">Activity Category:</span>
-                  <select
-                    value={criteria.activityCategory?.toLowerCase() || 'all'}
-                    onChange={(e) => setCriteria(prev => ({ ...prev, activityCategory: e.target.value }))}
-                    className="w-full mt-1 px-2.5 py-1.5 bg-slate-900 border border-slate-800 rounded-lg text-xs text-white"
-                  >
-                    <option value="all">All Categories</option>
-                    {availableCategories.map(cat => (
-                      <option key={cat.value} value={cat.value}>
-                        {cat.label}
-                      </option>
-                    ))}
-                  </select>
+                  <div className="mt-1">
+                    <SearchableSelect
+                      value={criteria.activityCategory?.toLowerCase() || 'all'}
+                      onChange={(val) => setCriteria(prev => ({ ...prev, activityCategory: val }))}
+                      ariaLabel="Filter by Activity Category"
+                      clearValue="all"
+                      searchPlaceholder="Search categories..."
+                      options={[
+                        { value: 'all', label: 'All Categories' },
+                        ...availableCategories.map((cat) => ({
+                          value: cat.value,
+                          label: cat.label
+                        }))
+                      ]}
+                      className="w-full px-2.5 py-1.5 bg-slate-900 border border-slate-800 rounded-lg text-xs text-white"
+                    />
+                  </div>
                 </div>
                 <div>
                   <span className="text-[11px] text-slate-400">Skill Acquisition Class:</span>
-                  <select
-                    aria-label="Filter by Skill Acquisition Class"
-                    value={criteria.selectedClass || 'all'}
-                    onChange={(e) => setCriteria(prev => ({ ...prev, selectedClass: e.target.value }))}
-                    className="w-full mt-1 px-2.5 py-1.5 bg-slate-900 border border-slate-800 rounded-lg text-xs text-white"
-                  >
-                    <option value="all">All Classes / Activities</option>
-                    {availableSkillClasses.map(cls => (
-                      <option key={cls} value={cls}>
-                        {cls}
-                      </option>
-                    ))}
-                    <option value="__unassigned__">Unassigned / Non-Skill Activity</option>
-                  </select>
+                  <div className="mt-1">
+                    <SearchableSelect
+                      ariaLabel="Filter by Skill Acquisition Class"
+                      value={criteria.selectedClass || 'all'}
+                      onChange={(val) => setCriteria(prev => ({ ...prev, selectedClass: val }))}
+                      clearValue="all"
+                      searchPlaceholder="Search skill classes..."
+                      options={[
+                        { value: 'all', label: 'All Classes / Activities' },
+                        ...availableSkillClasses.map((cls) => ({
+                          value: cls,
+                          label: cls
+                        })),
+                        { value: '__unassigned__', label: 'Unassigned / Non-Skill Activity' }
+                      ]}
+                      className="w-full px-2.5 py-1.5 bg-slate-900 border border-slate-800 rounded-lg text-xs text-white"
+                    />
+                  </div>
                 </div>
                 <div>
                   <span className="text-[11px] text-slate-400">Session Status:</span>

@@ -11,6 +11,7 @@ import {
 } from '../../types/database'
 import { participantDuplicateService } from '../../services/participantDuplicateService'
 import { ParticipantComparisonModal } from './ParticipantComparisonModal'
+import { SearchableSelect } from '../common/SearchableSelect'
 import {
   AlertTriangle,
   CheckCircle2,
@@ -27,6 +28,8 @@ import {
   X
 } from 'lucide-react'
 
+import { formatLagosTimestampDisplay } from '../../lib/timezone'
+
 interface ParticipantReconciliationWorkspaceProps {
   caller: UserProfile
   units: StakeUnit[]
@@ -38,6 +41,8 @@ interface ParticipantReconciliationWorkspaceProps {
   unitScopeIds: string[] | null
   canViewVerifiedContact?: boolean
   reports?: GatheringPlaceMonthlyReport[]
+  initialTab?: ReconciliationTab
+  focusRequestId?: string | null
   initialSearchQuery?: string
   initialSelectedKeys?: string[]
   launchKey?: number
@@ -62,14 +67,18 @@ export const ParticipantReconciliationWorkspace: React.FC<
   unitScopeIds,
   canViewVerifiedContact = false,
   reports = EMPTY_REPORTS,
+  initialTab,
+  focusRequestId = null,
   initialSearchQuery = '',
   initialSelectedKeys = EMPTY_KEYS,
   launchKey,
   onMergeCompleted
 }) => {
   const [activeTab, setActiveTab] = useState<ReconciliationTab>(
-    initialSelectedKeys.length > 0 ? 'manual' : 'suggestions'
+    initialTab || (initialSelectedKeys.length > 0 ? 'manual' : 'suggestions')
   )
+  const [approvalStatusFilter, setApprovalStatusFilter] = useState<'pending' | 'all'>('pending')
+  const [highlightedRequestId, setHighlightedRequestId] = useState<string | null>(focusRequestId)
   const [participants, setParticipants] = useState<ParticipantIdentitySummary[]>([])
   const [cases, setCases] = useState<DuplicateCaseRecord[]>([])
   const [mergeEvents, setMergeEvents] = useState<ParticipantMergeEventRecord[]>([])
@@ -95,9 +104,15 @@ export const ParticipantReconciliationWorkspace: React.FC<
       setSuggestionSearch(initialSearchQuery || '')
       setManualSearch(initialSearchQuery || '')
       setSelectedManualKeys(initialSelectedKeys || EMPTY_KEYS)
-      setActiveTab(initialSelectedKeys && initialSelectedKeys.length > 0 ? 'manual' : 'suggestions')
+      setHighlightedRequestId(focusRequestId || null)
+      if (focusRequestId) {
+        setApprovalStatusFilter('all')
+      }
+      setActiveTab(
+        initialTab || (initialSelectedKeys && initialSelectedKeys.length > 0 ? 'manual' : 'suggestions')
+      )
     }
-  }, [launchKey, initialSearchQuery, initialSelectedKeys])
+  }, [launchKey, initialTab, focusRequestId, initialSearchQuery, initialSelectedKeys])
 
   const [comparisonState, setComparisonState] = useState<{
     isOpen: boolean
@@ -295,16 +310,38 @@ export const ParticipantReconciliationWorkspace: React.FC<
         participants: selectedManualParticipants,
         submissionNote: `Manually submitted by ${caller.fullName} from Participant Reconciliation Workspace.`
       })
-      if (canCreateDuplicateApprovalRequests) {
+      const distinctUnits = Array.from(
+        new Set(selectedManualParticipants.map((p) => p.homeUnitId).filter(Boolean))
+      )
+      const isUnitLeaderCrossUnitEscalation =
+        caller.roles.some((r) => r === 'bishop' || r === 'branch_president') &&
+        !caller.roles.some((r) => r === 'system_admin' || r === 'stake_presidency') &&
+        distinctUnits.length > 1
+
+      if (canCreateDuplicateApprovalRequests || isUnitLeaderCrossUnitEscalation) {
         await participantDuplicateService.createDuplicateApprovalRequest({
           duplicateCaseId: res.caseId,
           reason: `Manual duplicate reconciliation submitted by ${caller.fullName}.`,
-          evidence: { selectedParticipantKeys: selectedManualParticipants.map(p => p.key) }
+          evidence: {
+            selectedParticipantKeys: selectedManualParticipants.map((p) => p.key),
+            participantSummaries: selectedManualParticipants.map((p) => ({
+              fullName: p.fullName,
+              unitName: p.homeUnitName || 'Unassigned',
+              classification: p.membershipClassification,
+              distinctSessionsAttended: p.distinctSessionsAttended
+            }))
+          }
         })
       }
       setStatusBanner({
         type: 'success',
-        text: `User-submitted duplicate case (${res.caseId.slice(0, 8)})${canCreateDuplicateApprovalRequests ? ' submitted for unit approval' : ' recorded for review'}.`
+        text: `User-submitted duplicate case (${res.caseId.slice(0, 8)})${
+          isUnitLeaderCrossUnitEscalation
+            ? ' escalated to Stake Presidency / System Administrator for approval'
+            : canCreateDuplicateApprovalRequests
+            ? ' submitted for approval and approver notified'
+            : ' recorded for review'
+        }.`
       })
       setSelectedManualKeys([])
       await loadWorkspaceData()
@@ -317,9 +354,16 @@ export const ParticipantReconciliationWorkspace: React.FC<
     requestId: string,
     decision: 'approved' | 'rejected'
   ) => {
+    const rejectionReason = decision === 'rejected' ? (approvalReasons[requestId] || '').trim() : undefined
+    if (decision === 'rejected' && (!rejectionReason || rejectionReason.length < 5)) {
+      setStatusBanner({
+        type: 'error',
+        text: 'A rejection reason of at least 5 characters is required before rejecting a request.'
+      })
+      return
+    }
     try {
       setReviewingRequestId(requestId)
-      const rejectionReason = decision === 'rejected' ? approvalReasons[requestId] : undefined
       await participantDuplicateService.reviewDuplicateApprovalRequest({
         requestId,
         decision,
@@ -328,10 +372,13 @@ export const ParticipantReconciliationWorkspace: React.FC<
       setStatusBanner({
         type: 'success',
         text: decision === 'approved'
-          ? 'Duplicate reconciliation request approved and completed.'
-          : 'Duplicate reconciliation request rejected.'
+          ? 'Duplicate reconciliation request approved and executed.'
+          : 'Duplicate reconciliation request rejected and requester notified.'
       })
       await loadWorkspaceData()
+      if (decision === 'approved' && onMergeCompleted) {
+        onMergeCompleted()
+      }
     } catch (err: any) {
       setStatusBanner({ type: 'error', text: err?.message || 'Unable to review approval request.' })
     } finally {
@@ -752,20 +799,20 @@ export const ParticipantReconciliationWorkspace: React.FC<
                 className="w-full pl-8 pr-3 py-2 rounded-xl bg-slate-900 border border-slate-800 text-white"
               />
             </div>
-            <select
+            <SearchableSelect
               value={manualUnitFilter}
-              onChange={(e) => setManualUnitFilter(e.target.value)}
-              className="px-3 py-2 rounded-xl bg-slate-900 border border-slate-800 text-white"
-            >
-              <option value="all">All Permitted Units</option>
-              {units
-                .filter((u) => !unitScopeIds || unitScopeIds.includes(u.id))
-                .map((u) => (
-                  <option key={u.id} value={u.id}>
-                    {u.unitName}
-                  </option>
-                ))}
-            </select>
+              onChange={(val) => setManualUnitFilter(val)}
+              ariaLabel="Filter participants by unit"
+              clearValue="all"
+              searchPlaceholder="Search ward or branch..."
+              options={[
+                { value: 'all', label: 'All Permitted Units' },
+                ...units
+                  .filter((u) => !unitScopeIds || unitScopeIds.includes(u.id))
+                  .map((u) => ({ value: u.id, label: u.unitName }))
+              ]}
+              className="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-800 text-white"
+            />
             <select
               value={manualClassFilter}
               onChange={(e) => setManualClassFilter(e.target.value as any)}
@@ -959,60 +1006,320 @@ export const ParticipantReconciliationWorkspace: React.FC<
 
       {/* TAB 4: PENDING APPROVALS */}
       {activeTab === 'pending' && (
-        <div className="space-y-3 text-xs">
-          {approvalRequests.filter(request => request.status === 'pending').length === 0 ? (
-            <div className="p-8 text-center rounded-2xl bg-slate-900 border border-slate-800 text-slate-400">
-              No pending duplicate reconciliation requests require action.
+        <div className="space-y-4 text-xs" data-testid="pending-approvals-workspace">
+          <div className="flex flex-wrap items-center justify-between gap-3 bg-slate-900 border border-slate-800 rounded-2xl p-4">
+            <div>
+              <h3 className="font-bold text-white text-sm">Duplicate Reconciliation Approval Queue</h3>
+              <p className="text-[11px] text-slate-400 mt-0.5">
+                Unit clerk requests route to the responsible Bishop or Branch President. Cross-unit and stake escalations route to Stake Presidency and System Administrators.
+              </p>
             </div>
-          ) : approvalRequests.filter(request => request.status === 'pending').map(request => (
-            <div key={request.id} className="p-4 rounded-2xl bg-slate-900 border border-slate-800 space-y-3">
-              <div className="flex flex-wrap items-start justify-between gap-3">
-                <div>
-                  <div className="font-bold text-white">Duplicate reconciliation request</div>
-                  <div className="text-[11px] text-slate-400 mt-1">
-                    Request type: {request.request_type.replace('_', ' ')} · Status: Pending
-                  </div>
-                  <div className="text-[11px] text-slate-400 mt-1">
-                    Submitted: {new Date(request.created_at).toLocaleString('en-NG')}
-                  </div>
-                </div>
-                <span className="px-2 py-1 rounded-lg bg-amber-950/50 border border-amber-700 text-amber-300 font-semibold">
-                  Pending
-                </span>
-              </div>
-              <p className="text-slate-300">{request.reason}</p>
-              {canApproveDuplicateRequests ? (
-                <div className="space-y-2">
-                  <textarea
-                    value={approvalReasons[request.id] || ''}
-                    onChange={(event) => setApprovalReasons(prev => ({ ...prev, [request.id]: event.target.value }))}
-                    placeholder="For rejection, enter a reason of at least 5 characters."
-                    className="w-full min-h-20 px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-white"
-                  />
-                  <div className="flex gap-2">
-                    <button
-                      type="button"
-                      disabled={reviewingRequestId === request.id}
-                      onClick={() => handleReviewApprovalRequest(request.id, 'approved')}
-                      className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white font-bold"
-                    >
-                      Approve &amp; Reconcile
-                    </button>
-                    <button
-                      type="button"
-                      disabled={reviewingRequestId === request.id}
-                      onClick={() => handleReviewApprovalRequest(request.id, 'rejected')}
-                      className="px-4 py-2 rounded-lg bg-rose-700 hover:bg-rose-600 disabled:opacity-50 text-white font-bold"
-                    >
-                      Reject
-                    </button>
-                  </div>
-                </div>
-              ) : (
-                <p className="text-slate-400">This account can submit or monitor requests but cannot approve them.</p>
-              )}
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setApprovalStatusFilter('pending')}
+                className={`px-3 py-1.5 rounded-xl font-semibold cursor-pointer ${
+                  approvalStatusFilter === 'pending'
+                    ? 'bg-amber-600 text-slate-950'
+                    : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                }`}
+              >
+                Pending ({approvalRequests.filter((r) => r.status === 'pending').length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setApprovalStatusFilter('all')}
+                className={`px-3 py-1.5 rounded-xl font-semibold cursor-pointer ${
+                  approvalStatusFilter === 'all'
+                    ? 'bg-emerald-600 text-white'
+                    : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                }`}
+              >
+                All Requests ({approvalRequests.length})
+              </button>
             </div>
-          ))}
+          </div>
+
+          {(() => {
+            const visibleRequests =
+              approvalStatusFilter === 'pending'
+                ? approvalRequests.filter((r) => r.status === 'pending')
+                : approvalRequests
+
+            if (visibleRequests.length === 0) {
+              return (
+                <div className="p-8 text-center rounded-2xl bg-slate-900 border border-slate-800 text-slate-400">
+                  {approvalStatusFilter === 'pending'
+                    ? 'No pending duplicate reconciliation requests require action.'
+                    : 'No duplicate reconciliation approval requests have been submitted yet.'}
+                </div>
+              )
+            }
+
+            return visibleRequests.map((request) => {
+              const refCode =
+                request.reference_code || `DUP-REQ-${request.id.slice(0, 8).toUpperCase()}`
+              const requestTypeLabel =
+                request.request_type === 'unit_clerk'
+                  ? 'Unit Duplicate Reconciliation'
+                  : request.request_type === 'cross_unit'
+                  ? 'Cross-Unit Duplicate Escalation'
+                  : 'Stake Duplicate Escalation'
+              const unitNameResolved =
+                request.unit_name ||
+                (request.unit_id
+                  ? units.find((u) => u.id === request.unit_id)?.unitName || 'Assigned Unit'
+                  : 'Stake Wide / Cross-Unit')
+              const isOwnRequest = request.requested_by === caller.id
+              const canActOnThisRequest =
+                request.status === 'pending' &&
+                canApproveDuplicateRequests &&
+                !isOwnRequest &&
+                request.can_approve !== false
+              const isHighlighted = highlightedRequestId === request.id
+
+              const resolvedParticipants = (request.participant_refs || [])
+                .map((ref) => {
+                  if (ref.kind === 'member' && ref.memberId) {
+                    return participants.find((p) => p.memberId === ref.memberId)
+                  }
+                  return participants.find(
+                    (p) =>
+                      p.kind === 'visitor' &&
+                      p.fullName.toLowerCase() === (ref.fullName || '').trim().toLowerCase()
+                  )
+                })
+                .filter((p): p is ParticipantIdentitySummary => Boolean(p))
+
+              const evidenceSummaries: Array<{
+                fullName: string
+                unitName?: string
+                classification?: string
+                distinctSessionsAttended?: number
+              }> = Array.isArray(request.evidence?.participantSummaries)
+                ? request.evidence.participantSummaries
+                : []
+
+              return (
+                <div
+                  key={request.id}
+                  data-testid={`approval-request-card-${request.id}`}
+                  className={`p-4 rounded-2xl bg-slate-900 border space-y-3 transition ${
+                    isHighlighted
+                      ? 'border-emerald-500 ring-2 ring-emerald-500/30'
+                      : 'border-slate-800'
+                  }`}
+                >
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div className="space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-mono text-[11px] px-2 py-0.5 rounded bg-slate-950 border border-slate-700 text-emerald-300 font-bold">
+                          {refCode}
+                        </span>
+                        <span className="font-bold text-white">{requestTypeLabel}</span>
+                      </div>
+                      <div className="flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-slate-400">
+                        <span>
+                          Requested by:{' '}
+                          <strong className="text-slate-200">
+                            {request.requested_by_name || request.requested_by.slice(0, 8)}
+                          </strong>{' '}
+                          ({request.requested_by_role.replace(/_/g, ' ')})
+                        </span>
+                        <span>
+                          Unit: <strong className="text-slate-200">{unitNameResolved}</strong>
+                        </span>
+                        <span>
+                          Submitted:{' '}
+                          <strong className="text-slate-200">
+                            {formatLagosTimestampDisplay(request.created_at)}
+                          </strong>
+                        </span>
+                      </div>
+                    </div>
+                    <span
+                      className={`px-2.5 py-1 rounded-lg border font-semibold uppercase text-[10px] ${
+                        request.status === 'pending'
+                          ? 'bg-amber-950/50 border-amber-700 text-amber-300'
+                          : request.status === 'approved' || request.status === 'completed'
+                          ? 'bg-emerald-950/50 border-emerald-700 text-emerald-300'
+                          : 'bg-rose-950/50 border-rose-700 text-rose-300'
+                      }`}
+                    >
+                      {request.status}
+                    </span>
+                  </div>
+
+                  <div className="p-3 rounded-xl bg-slate-950/80 border border-slate-800 space-y-2">
+                    <div>
+                      <span className="text-[10px] uppercase tracking-wider text-slate-400 font-semibold block">
+                        Reason &amp; Supporting Information
+                      </span>
+                      <p className="text-slate-200 mt-0.5">{request.reason}</p>
+                    </div>
+
+                    {(resolvedParticipants.length > 0 ||
+                      evidenceSummaries.length > 0 ||
+                      (request.participant_refs && request.participant_refs.length > 0)) && (
+                      <div className="pt-2 border-t border-slate-800/80 space-y-1.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">
+                            Involved Participant Records (
+                            {resolvedParticipants.length ||
+                              evidenceSummaries.length ||
+                              request.participant_refs.length}
+                            )
+                          </span>
+                          {resolvedParticipants.length >= 2 && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setComparisonState({
+                                  isOpen: true,
+                                  participants: resolvedParticipants,
+                                  source: 'user_submitted',
+                                  existingCaseId: request.duplicate_case_id
+                                })
+                              }
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-emerald-300 font-semibold cursor-pointer text-[11px]"
+                            >
+                              <GitCompare className="w-3 h-3" />
+                              <span>Inspect Side-by-Side</span>
+                            </button>
+                          )}
+                        </div>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                          {resolvedParticipants.length > 0
+                            ? resolvedParticipants.map((p) => (
+                                <div
+                                  key={p.key}
+                                  className="px-2.5 py-2 rounded-lg bg-slate-900 border border-slate-800 flex items-center justify-between gap-2"
+                                >
+                                  <div>
+                                    <div className="font-semibold text-white">{p.fullName}</div>
+                                    <div className="text-[10px] text-slate-400">
+                                      {p.homeUnitName || 'Unassigned'} ·{' '}
+                                      <span className="uppercase">{p.membershipClassification}</span>
+                                    </div>
+                                  </div>
+                                  <span className="font-mono text-[10px] text-emerald-300">
+                                    {p.distinctSessionsAttended} sess.
+                                  </span>
+                                </div>
+                              ))
+                            : evidenceSummaries.length > 0
+                            ? evidenceSummaries.map((item, idx) => (
+                                <div
+                                  key={`${item.fullName}-${idx}`}
+                                  className="px-2.5 py-2 rounded-lg bg-slate-900 border border-slate-800 flex items-center justify-between gap-2"
+                                >
+                                  <div>
+                                    <div className="font-semibold text-white">{item.fullName}</div>
+                                    <div className="text-[10px] text-slate-400">
+                                      {item.unitName || 'Unassigned'}
+                                      {item.classification
+                                        ? ` · ${item.classification.toUpperCase()}`
+                                        : ''}
+                                    </div>
+                                  </div>
+                                  {typeof item.distinctSessionsAttended === 'number' && (
+                                    <span className="font-mono text-[10px] text-emerald-300">
+                                      {item.distinctSessionsAttended} sess.
+                                    </span>
+                                  )}
+                                </div>
+                              ))
+                            : request.participant_refs.map((ref, idx) => (
+                                <div
+                                  key={`${ref.kind}-${ref.memberId || ref.fullName || idx}`}
+                                  className="px-2.5 py-2 rounded-lg bg-slate-900 border border-slate-800 text-slate-300"
+                                >
+                                  <span className="font-semibold text-white">
+                                    {ref.fullName || ref.memberId || `Record #${idx + 1}`}
+                                  </span>{' '}
+                                  <span className="text-[10px] uppercase text-slate-400">
+                                    ({ref.kind})
+                                  </span>
+                                </div>
+                              ))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  {request.status !== 'pending' && (
+                    <div className="text-[11px] text-slate-400 flex flex-wrap gap-x-4 gap-y-1">
+                      {request.reviewed_by_name && (
+                        <span>
+                          Reviewed by:{' '}
+                          <strong className="text-slate-200">{request.reviewed_by_name}</strong>
+                        </span>
+                      )}
+                      {request.reviewed_at && (
+                        <span>
+                          Decision date:{' '}
+                          <strong className="text-slate-200">
+                            {formatLagosTimestampDisplay(request.reviewed_at)}
+                          </strong>
+                        </span>
+                      )}
+                      {request.rejection_reason && (
+                        <span className="text-rose-300">
+                          Rejection reason: <strong>{request.rejection_reason}</strong>
+                        </span>
+                      )}
+                    </div>
+                  )}
+
+                  {request.status === 'pending' &&
+                    (canActOnThisRequest ? (
+                      <div className="space-y-2 pt-1">
+                        <textarea
+                          aria-label={`Rejection reason for ${refCode}`}
+                          value={approvalReasons[request.id] || ''}
+                          onChange={(event) =>
+                            setApprovalReasons((prev) => ({
+                              ...prev,
+                              [request.id]: event.target.value
+                            }))
+                          }
+                          placeholder="For rejection, enter a mandatory reason (minimum 5 characters)..."
+                          className="w-full min-h-20 px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-white"
+                        />
+                        <div className="flex flex-wrap gap-2">
+                          <button
+                            type="button"
+                            disabled={reviewingRequestId === request.id}
+                            onClick={() => handleReviewApprovalRequest(request.id, 'approved')}
+                            className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white font-bold cursor-pointer"
+                          >
+                            {reviewingRequestId === request.id
+                              ? 'Processing...'
+                              : 'Approve & Reconcile'}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={reviewingRequestId === request.id}
+                            onClick={() => handleReviewApprovalRequest(request.id, 'rejected')}
+                            className="px-4 py-2 rounded-lg bg-rose-700 hover:bg-rose-600 disabled:opacity-50 text-white font-bold cursor-pointer"
+                          >
+                            Reject Request
+                          </button>
+                        </div>
+                      </div>
+                    ) : isOwnRequest ? (
+                      <p className="text-[11px] text-amber-300/90">
+                        You submitted this request. Self-approval is prohibited — awaiting review by an authorized approver.
+                      </p>
+                    ) : (
+                      <p className="text-[11px] text-slate-400">
+                        This account can monitor this request but is not the designated approver for its scope.
+                      </p>
+                    ))}
+                </div>
+              )
+            })
+          })()}
         </div>
       )}
 

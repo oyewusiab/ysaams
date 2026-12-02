@@ -15,6 +15,7 @@ import {
   gatheringPlaceService,
   validateSurveySubmission
 } from '../../services/gatheringPlaceService'
+import { SearchableSelect } from '../common/SearchableSelect'
 import {
   GatheringPlaceAssessment,
   GatheringPlaceSubmissionPayload,
@@ -664,19 +665,20 @@ export const PublicSurveyView: React.FC<PublicSurveyViewProps> = ({ onNavigateHo
             <label className="block text-sm font-bold text-slate-900">
               1. Which Ward or Branch do you belong to? <span className="text-red-500">*</span>
             </label>
-            <select
+            <SearchableSelect
               value={wardBranch}
-              onChange={(e) => setWardBranch(e.target.value)}
-              className="w-full px-4 py-3 rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-emerald-500 bg-white text-slate-900 text-sm"
+              onChange={(val) => setWardBranch(val)}
+              ariaLabel="Ward or Branch"
+              placeholder="-- Select your Ward or Branch --"
+              searchPlaceholder="Search wards and branches..."
+              theme="light"
               required
-            >
-              <option value="">-- Select your Ward or Branch --</option>
-              {WARD_BRANCH_OPTIONS.map((opt) => (
-                <option key={opt} value={opt}>
-                  {opt}
-                </option>
-              ))}
-            </select>
+              options={[
+                { value: '', label: '-- Select your Ward or Branch --' },
+                ...WARD_BRANCH_OPTIONS.map((opt) => ({ value: opt, label: opt }))
+              ]}
+              className="w-full px-4 py-3 rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-emerald-500 bg-white text-slate-900 text-sm"
+            />
           </div>
 
           {/* Q2: Current Status */}
@@ -997,22 +999,23 @@ export const PublicSurveyView: React.FC<PublicSurveyViewProps> = ({ onNavigateHo
               <label className="block text-xs font-semibold text-slate-700">
                 5a. What is your FIRST most preferred practical skill? <span className="text-red-500">*</span>
               </label>
-              <select
+              <SearchableSelect
                 value={hardSkillFirst}
-                onChange={(e) => {
-                  setHardSkillFirst(e.target.value)
-                  if (e.target.value !== 'Other') setHardSkillFirstOther('')
+                onChange={(val) => {
+                  setHardSkillFirst(val)
+                  if (val !== 'Other') setHardSkillFirstOther('')
                   setValidationWarning(null)
                 }}
+                ariaLabel="First preferred practical skill"
+                placeholder="-- Choose 1st Preference --"
+                searchPlaceholder="Search practical skills..."
+                theme="light"
+                options={[
+                  { value: '', label: '-- Choose 1st Preference --' },
+                  ...HARD_SKILLS_OPTIONS.map((opt) => ({ value: opt, label: opt }))
+                ]}
                 className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-emerald-500 bg-white text-slate-900 text-xs sm:text-sm"
-              >
-                <option value="">-- Choose 1st Preference --</option>
-                {HARD_SKILLS_OPTIONS.map((opt) => (
-                  <option key={opt} value={opt}>
-                    {opt}
-                  </option>
-                ))}
-              </select>
+              />
               {hardSkillFirst === 'Other' && (
                 <div className="pt-1 animate-in fade-in-50 duration-200">
                   <input
@@ -1036,22 +1039,23 @@ export const PublicSurveyView: React.FC<PublicSurveyViewProps> = ({ onNavigateHo
               <label className="block text-xs font-semibold text-slate-700">
                 5b. What is your SECOND most preferred practical skill? <span className="text-red-500">*</span>
               </label>
-              <select
+              <SearchableSelect
                 value={hardSkillSecond}
-                onChange={(e) => {
-                  setHardSkillSecond(e.target.value)
-                  if (e.target.value !== 'Other') setHardSkillSecondOther('')
+                onChange={(val) => {
+                  setHardSkillSecond(val)
+                  if (val !== 'Other') setHardSkillSecondOther('')
                   setValidationWarning(null)
                 }}
+                ariaLabel="Second preferred practical skill"
+                placeholder="-- Choose 2nd Preference --"
+                searchPlaceholder="Search practical skills..."
+                theme="light"
+                options={[
+                  { value: '', label: '-- Choose 2nd Preference --' },
+                  ...HARD_SKILLS_OPTIONS.map((opt) => ({ value: opt, label: opt }))
+                ]}
                 className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-emerald-500 bg-white text-slate-900 text-xs sm:text-sm"
-              >
-                <option value="">-- Choose 2nd Preference --</option>
-                {HARD_SKILLS_OPTIONS.map((opt) => (
-                  <option key={opt} value={opt}>
-                    {opt}
-                  </option>
-                ))}
-              </select>
+              />
               {hardSkillSecond === 'Other' && (
                 <div className="pt-1 animate-in fade-in-50 duration-200">
                   <input
@@ -1075,22 +1079,23 @@ export const PublicSurveyView: React.FC<PublicSurveyViewProps> = ({ onNavigateHo
               <label className="block text-xs font-semibold text-slate-700">
                 5c. What is your THIRD most preferred practical skill? <span className="text-red-500">*</span>
               </label>
-              <select
+              <SearchableSelect
                 value={hardSkillThird}
-                onChange={(e) => {
-                  setHardSkillThird(e.target.value)
-                  if (e.target.value !== 'Other') setHardSkillThirdOther('')
+                onChange={(val) => {
+                  setHardSkillThird(val)
+                  if (val !== 'Other') setHardSkillThirdOther('')
                   setValidationWarning(null)
                 }}
+                ariaLabel="Third preferred practical skill"
+                placeholder="-- Choose 3rd Preference --"
+                searchPlaceholder="Search practical skills..."
+                theme="light"
+                options={[
+                  { value: '', label: '-- Choose 3rd Preference --' },
+                  ...HARD_SKILLS_OPTIONS.map((opt) => ({ value: opt, label: opt }))
+                ]}
                 className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-emerald-500 bg-white text-slate-900 text-xs sm:text-sm"
-              >
-                <option value="">-- Choose 3rd Preference --</option>
-                {HARD_SKILLS_OPTIONS.map((opt) => (
-                  <option key={opt} value={opt}>
-                    {opt}
-                  </option>
-                ))}
-              </select>
+              />
               {hardSkillThird === 'Other' && (
                 <div className="pt-1 animate-in fade-in-50 duration-200">
                   <input

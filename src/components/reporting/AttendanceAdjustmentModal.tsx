@@ -1,4 +1,5 @@
 import React, { useState, useMemo } from 'react'
+import { SearchableSelect } from '../common/SearchableSelect'
 import {
   X,
   AlertTriangle,
@@ -233,22 +234,24 @@ export const AttendanceAdjustmentModal: React.FC<AttendanceAdjustmentModalProps>
               <label className="block text-xs font-bold text-slate-300 uppercase tracking-wider mb-1">
                 Target Session <span className="text-rose-400">*</span>
               </label>
-              <select
+              <SearchableSelect
                 value={selectedSessionId}
-                onChange={(e) => {
-                  setSelectedSessionId(e.target.value)
+                onChange={(val) => {
+                  setSelectedSessionId(val)
                   setSelectedClass('')
                 }}
-                className="w-full px-3 py-2 border border-slate-700 rounded-lg text-xs bg-slate-950 text-slate-100 dark-form-select focus:outline-none focus:ring-2 focus:ring-emerald-500 transition"
+                ariaLabel="Target Session"
+                searchPlaceholder="Search sessions..."
                 required
-              >
-                <option value="" className="bg-slate-900 text-slate-300 py-1.5">-- Select Held Activity Session --</option>
-                {sessions.map((s) => (
-                  <option key={s.id} value={s.id} className="bg-slate-900 text-slate-100 py-1.5">
-                    {s.sessionDate} — {s.sessionTitle} ({s.status})
-                  </option>
-                ))}
-              </select>
+                options={[
+                  { value: '', label: '-- Select Held Activity Session --' },
+                  ...sessions.map((s) => ({
+                    value: s.id,
+                    label: `${s.sessionDate} — ${s.sessionTitle} (${s.status})`
+                  }))
+                ]}
+                className="w-full px-3 py-2 border border-slate-700 rounded-lg text-xs bg-slate-950 text-slate-100 dark-form-select focus:outline-none focus:ring-2 focus:ring-emerald-500 transition"
+              />
 
               {sessionEligibility && !sessionEligibility.eligible && (
                 <div className="mt-1 text-xs text-rose-400 flex items-center gap-1 font-semibold">
@@ -297,18 +300,19 @@ export const AttendanceAdjustmentModal: React.FC<AttendanceAdjustmentModalProps>
               <label className="block text-xs font-bold text-slate-300 uppercase tracking-wider mb-1">
                 Skill Acquisition Class Option
               </label>
-              <select
-                value={selectedClass}
-                onChange={(e) => setSelectedClass(e.target.value)}
-                className="w-full md:w-1/2 px-3 py-2 border border-slate-700 rounded-lg text-xs bg-slate-950 text-slate-100 dark-form-select focus:outline-none focus:ring-2 focus:ring-emerald-500 transition"
-              >
-                <option value="" className="bg-slate-900 text-slate-300 py-1.5">-- General / No Specific Class --</option>
-                {availableClasses.map((cls) => (
-                  <option key={cls} value={cls} className="bg-slate-900 text-slate-100 py-1.5">
-                    {cls}
-                  </option>
-                ))}
-              </select>
+              <div className="w-full md:w-1/2">
+                <SearchableSelect
+                  value={selectedClass}
+                  onChange={(val) => setSelectedClass(val)}
+                  ariaLabel="Skill Acquisition Class Option"
+                  searchPlaceholder="Search skill classes..."
+                  options={[
+                    { value: '', label: '-- General / No Specific Class --' },
+                    ...availableClasses.map((cls) => ({ value: cls, label: cls }))
+                  ]}
+                  className="w-full px-3 py-2 border border-slate-700 rounded-lg text-xs bg-slate-950 text-slate-100 dark-form-select focus:outline-none focus:ring-2 focus:ring-emerald-500 transition"
+                />
+              </div>
             </div>
           )}
 
@@ -353,18 +357,18 @@ export const AttendanceAdjustmentModal: React.FC<AttendanceAdjustmentModalProps>
                 />
               </div>
               <div>
-                <select
+                <SearchableSelect
                   value={unitFilter}
-                  onChange={(e) => setUnitFilter(e.target.value)}
+                  onChange={(val) => setUnitFilter(val)}
+                  ariaLabel="Filter members by Stake Unit"
+                  clearValue="all"
+                  searchPlaceholder="Search ward or branch..."
+                  options={[
+                    { value: 'all', label: 'All Stake Units' },
+                    ...units.map((u) => ({ value: u.id, label: u.unitName }))
+                  ]}
                   className="w-full px-3 py-1.5 text-xs bg-slate-900 border border-slate-700 text-slate-100 dark-form-select rounded-lg focus:outline-none focus:ring-1 focus:ring-emerald-500"
-                >
-                  <option value="all" className="bg-slate-900 text-slate-100 py-1.5">All Stake Units</option>
-                  {units.map((u) => (
-                    <option key={u.id} value={u.id} className="bg-slate-900 text-slate-100 py-1.5">
-                      {u.unitName}
-                    </option>
-                  ))}
-                </select>
+                />
               </div>
             </div>
 

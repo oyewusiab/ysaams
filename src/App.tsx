@@ -13,10 +13,12 @@ import { ParticipantConsentView } from './components/public/ParticipantConsentVi
 import {
   AdjustmentsSubtabId,
   LeadershipRoute,
+  ReconciliationTabId,
   ReportSectionId,
-  ReportsLaunchRequest
+  ReportsLaunchRequest,
+  SettingsTabId
 } from './types/database'
-export type { AdjustmentsSubtabId, ReportSectionId, ReportsLaunchRequest }
+export type { AdjustmentsSubtabId, ReconciliationTabId, ReportSectionId, ReportsLaunchRequest, SettingsTabId }
 import { attendanceService } from './services/attendanceService'
 import { parseAuthCallbackUrl } from './services/authService'
 
@@ -34,6 +36,31 @@ export function isLegacyReconciliationPath(path: string): boolean {
   )
 }
 
+export function isLegacyApprovalsPath(path: string): boolean {
+  const normalized = path.trim().toLowerCase().replace(/\/+$/, '')
+  return (
+    normalized === '/la/approvals' ||
+    normalized === '/la/pending-approvals' ||
+    normalized === '/admin/approvals'
+  )
+}
+
+export function resolveSettingsLaunchTab(path: string, search = ''): SettingsTabId | null {
+  const normalized = path.trim().toLowerCase().replace(/\/+$/, '')
+  if (normalized === '/la/users' || normalized === '/la/admin') return 'users'
+  if (normalized === '/la/units') return 'units'
+  if (normalized === '/la/settings') {
+    const cleanSearch = search.startsWith('?') ? search.slice(1) : search
+    const params = new URLSearchParams(cleanSearch)
+    const rawTab = params.get('tab')?.trim().toLowerCase()
+    if (rawTab === 'general' || rawTab === 'users' || rawTab === 'units') {
+      return rawTab
+    }
+    return 'general'
+  }
+  return null
+}
+
 export function resolveReportsLaunchOptions(
   path: string,
   search = '',
@@ -43,6 +70,17 @@ export function resolveReportsLaunchOptions(
   const cleanSearch = search.startsWith('?') ? search.slice(1) : search
   const params = new URLSearchParams(cleanSearch)
   const rawQuery = params.get('q')?.trim() || undefined
+  const rawRequestId = params.get('requestId')?.trim() || undefined
+
+  if (isLegacyApprovalsPath(normalized)) {
+    return {
+      section: 'adjustments',
+      adjustmentsSubtab: 'reconciliation',
+      reconciliationTab: 'pending',
+      ...(rawRequestId ? { focusRequestId: rawRequestId } : {}),
+      nonce
+    }
+  }
 
   if (isLegacyReconciliationPath(normalized)) {
     return {
@@ -56,6 +94,7 @@ export function resolveReportsLaunchOptions(
   if (normalized === '/la/reports' || normalized === '/admin/reports') {
     const rawSection = params.get('section')?.trim().toLowerCase()
     const rawSubtab = params.get('subtab')?.trim().toLowerCase()
+    const rawTab = params.get('tab')?.trim().toLowerCase()
 
     const validSections: ReportSectionId[] = [
       'standard',
@@ -68,6 +107,13 @@ export function resolveReportsLaunchOptions(
       'corrections',
       'reconciliation'
     ]
+    const validReconTabs: ReconciliationTabId[] = [
+      'suggestions',
+      'manual',
+      'cases',
+      'pending',
+      'history'
+    ]
 
     const section = validSections.includes(rawSection as ReportSectionId)
       ? (rawSection as ReportSectionId)
@@ -75,11 +121,24 @@ export function resolveReportsLaunchOptions(
     const adjustmentsSubtab = validSubtabs.includes(rawSubtab as AdjustmentsSubtabId)
       ? (rawSubtab as AdjustmentsSubtabId)
       : undefined
+    const reconciliationTab = validReconTabs.includes(rawTab as ReconciliationTabId)
+      ? (rawTab as ReconciliationTabId)
+      : undefined
 
-    if (section || adjustmentsSubtab || rawQuery) {
+    if (section || adjustmentsSubtab || reconciliationTab || rawRequestId || rawQuery) {
       return {
-        section: adjustmentsSubtab ? 'adjustments' : section,
-        ...(adjustmentsSubtab ? { adjustmentsSubtab } : {}),
+        section: adjustmentsSubtab || reconciliationTab || rawRequestId ? 'adjustments' : section,
+        ...(adjustmentsSubtab
+          ? { adjustmentsSubtab }
+          : reconciliationTab || rawRequestId
+          ? { adjustmentsSubtab: 'reconciliation' }
+          : {}),
+        ...(reconciliationTab
+          ? { reconciliationTab }
+          : rawRequestId
+          ? { reconciliationTab: 'pending' }
+          : {}),
+        ...(rawRequestId ? { focusRequestId: rawRequestId } : {}),
         ...(rawQuery ? { searchQuery: rawQuery } : {}),
         nonce
       }
@@ -135,7 +194,14 @@ export function resolveLeadershipSubpath(path: string): LeadershipRoute {
   if (clean === 'sessions') return 'activities'
   if (clean === 'audit') return 'audit-logs'
   if (clean === 'admin') return 'users'
-  if (clean === 'duplicates' || clean === 'reconciliation') return 'reports'
+  if (
+    clean === 'duplicates' ||
+    clean === 'reconciliation' ||
+    clean === 'approvals' ||
+    clean === 'pending-approvals'
+  ) {
+    return 'reports'
+  }
   if (
     clean === 'gathering-place' ||
     clean === 'gathering-place/assessment' ||
@@ -190,7 +256,13 @@ export function extractSessionCode(path: string): string | null {
 }
 
 export const AppContent: React.FC = () => {
-  const { isAuthenticated, isPasswordRecovery, authCallbackError } = useAuth()
+  const {
+    isAuthenticated,
+    isPasswordRecovery,
+    authCallbackError,
+    isStakeLeader,
+    canAccessStakeUnits
+  } = useAuth()
   const [currentPath, setCurrentPath] = useState(() =>
     typeof window !== 'undefined'
       ? resolveInitialRoutePath(
@@ -210,6 +282,11 @@ export const AppContent: React.FC = () => {
           )
         : null
     )
+  const [initialSettingsTab, setInitialSettingsTab] = useState<SettingsTabId | null>(() =>
+    typeof window !== 'undefined'
+      ? resolveSettingsLaunchTab(window.location.pathname, window.location.search)
+      : null
+  )
   const [activeTerminalCode, setActiveTerminalCode] = useState<string | null>(() => {
     const meta = attendanceService.getStoredSessionMetadata()
     return meta.token ? 'Active Kiosk' : null
@@ -233,6 +310,9 @@ export const AppContent: React.FC = () => {
           Date.now()
         )
       )
+      setInitialSettingsTab(
+        resolveSettingsLaunchTab(window.location.pathname, window.location.search)
+      )
     }
     window.addEventListener('popstate', handlePopState)
     return () => window.removeEventListener('popstate', handlePopState)
@@ -247,10 +327,12 @@ export const AppContent: React.FC = () => {
     }
   }, [isPasswordRecovery, authCallbackError, currentPath])
 
-  // Normalize authenticated legacy /la/reconciliation & /la/duplicates URLs into /la/reports
+  // Normalize authenticated legacy /la/reconciliation, /la/duplicates, /la/approvals, and authorized /la/units & /la/users URLs
   useEffect(() => {
-    if (isAuthenticated && isLegacyReconciliationPath(currentPath)) {
-      const search = typeof window !== 'undefined' ? window.location.search : ''
+    if (!isAuthenticated) return
+    const search = typeof window !== 'undefined' ? window.location.search : ''
+
+    if (isLegacyReconciliationPath(currentPath)) {
       const launch = resolveReportsLaunchOptions(currentPath, search, Date.now())
       const querySuffix = launch?.searchQuery
         ? `&q=${encodeURIComponent(launch.searchQuery)}`
@@ -261,8 +343,41 @@ export const AppContent: React.FC = () => {
       }
       setInitialReportsLaunch(launch)
       setCurrentPath('/la/reports')
+      return
     }
-  }, [isAuthenticated, currentPath])
+
+    if (isLegacyApprovalsPath(currentPath)) {
+      const launch = resolveReportsLaunchOptions(currentPath, search, Date.now())
+      const requestSuffix = launch?.focusRequestId
+        ? `&requestId=${encodeURIComponent(launch.focusRequestId)}`
+        : ''
+      const targetUrl = `/la/reports?section=adjustments&subtab=reconciliation&tab=pending${requestSuffix}`
+      if (typeof window !== 'undefined') {
+        window.history.replaceState({}, '', targetUrl)
+      }
+      setInitialReportsLaunch(launch)
+      setCurrentPath('/la/reports')
+      return
+    }
+
+    const normalized = currentPath.trim().toLowerCase().replace(/\/+$/, '')
+    if ((normalized === '/la/users' || normalized === '/la/admin') && isStakeLeader) {
+      if (typeof window !== 'undefined') {
+        window.history.replaceState({}, '', '/la/settings?tab=users')
+      }
+      setInitialSettingsTab('users')
+      setCurrentPath('/la/settings')
+      return
+    }
+
+    if (normalized === '/la/units' && canAccessStakeUnits) {
+      if (typeof window !== 'undefined') {
+        window.history.replaceState({}, '', '/la/settings?tab=units')
+      }
+      setInitialSettingsTab('units')
+      setCurrentPath('/la/settings')
+    }
+  }, [isAuthenticated, currentPath, isStakeLeader, canAccessStakeUnits])
 
   const navigateTo = (path: string) => {
     const [pathname, searchPart] = path.split('?')
@@ -274,6 +389,7 @@ export const AppContent: React.FC = () => {
       }
     }
     setInitialReportsLaunch(resolveReportsLaunchOptions(pathname, nextSearch, Date.now()))
+    setInitialSettingsTab(resolveSettingsLaunchTab(pathname, nextSearch))
     setCurrentPath(pathname)
   }
 
@@ -296,6 +412,16 @@ export const AppContent: React.FC = () => {
                 currentSubpath={subpath}
                 onNavigateSubpath={(newSubpath) => navigateTo(`/la/${newSubpath}`)}
                 initialReportsLaunch={initialReportsLaunch}
+                initialSettingsTab={initialSettingsTab}
+                onSettingsTabChange={(tab) => {
+                  setInitialSettingsTab(tab)
+                  if (typeof window !== 'undefined') {
+                    const target = tab === 'general' ? '/la/settings' : `/la/settings?tab=${tab}`
+                    if (`${window.location.pathname}${window.location.search}` !== target) {
+                      window.history.replaceState({}, '', target)
+                    }
+                  }
+                }}
               />
             </main>
           </div>
@@ -312,6 +438,7 @@ export const AppContent: React.FC = () => {
             currentSubpath={subpath}
             onNavigateSubpath={(newSubpath) => navigateTo(`/la/${newSubpath}`)}
             initialReportsLaunch={initialReportsLaunch}
+            initialSettingsTab={initialSettingsTab}
           />
         </main>
       </div>

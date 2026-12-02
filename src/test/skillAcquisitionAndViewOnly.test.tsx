@@ -484,15 +484,17 @@ describe('YSA AMS — Skill Acquisition Multi-Class Attendance & View-Only Leade
         expect(access.assignedUnitIds).toEqual([assignedUnitId])
         expect(access.reportUnitFilter).toEqual([assignedUnitId])
 
-        // Sidebar navigation excludes mutation-only / admin routes ('attendance', 'users', 'audit-logs')
+        // Sidebar navigation excludes mutation-only / admin routes ('attendance', 'users', 'units', 'audit-logs')
         const navIds = getRolePermittedNavItems({
           isStakeLeader: access.isStakeLeader,
-          canRecordManualAttendance: access.canRecordManualAttendance
+          canRecordManualAttendance: access.canRecordManualAttendance,
+          canAccessStakeUnits: access.canAccessStakeUnits
         }).map((item) => item.id)
 
-        expect(navIds).toEqual(['dashboard', 'activities', 'members', 'reports', 'units', 'settings'])
+        expect(navIds).toEqual(['dashboard', 'activities', 'members', 'reports', 'settings'])
         expect(navIds).not.toContain('attendance')
         expect(navIds).not.toContain('users')
+        expect(navIds).not.toContain('units')
         expect(navIds).not.toContain('audit-logs')
       }
     )

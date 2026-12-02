@@ -1,4 +1,5 @@
 import React, { useState, useMemo, useEffect, useRef } from 'react'
+import { SearchableSelect } from '../common/SearchableSelect'
 import {
   CheckSquare,
   Square,
@@ -1155,17 +1156,17 @@ export const GatheringPlaceMonthlyReportWorkspace: React.FC<
                     <span className="text-[10px] text-slate-400 block mb-1">
                       Month
                     </span>
-                    <select
-                      value={selectedMonth}
-                      onChange={(e) => setSelectedMonth(Number(e.target.value))}
+                    <SearchableSelect
+                      value={String(selectedMonth)}
+                      onChange={(val) => setSelectedMonth(Number(val))}
+                      ariaLabel="Reporting Month"
+                      searchPlaceholder="Search month..."
+                      options={MONTH_NAMES.map((m, idx) => ({
+                        value: String(idx + 1),
+                        label: m
+                      }))}
                       className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white"
-                    >
-                      {MONTH_NAMES.map((m, idx) => (
-                        <option key={m} value={idx + 1}>
-                          {m}
-                        </option>
-                      ))}
-                    </select>
+                    />
                   </div>
                   <div>
                     <span className="text-[10px] text-slate-400 block mb-1">
@@ -1255,17 +1256,17 @@ export const GatheringPlaceMonthlyReportWorkspace: React.FC<
                   </button>
                 </div>
                 <div>
-                  <select
+                  <SearchableSelect
                     value={selectedLeaderId}
-                    onChange={(e) => setSelectedLeaderId(e.target.value)}
+                    onChange={(val) => setSelectedLeaderId(val)}
+                    ariaLabel="Select Stake YSA Leader Sign-Off"
+                    searchPlaceholder="Search leaders..."
+                    options={availableLeaders.map((ldr) => ({
+                      value: ldr.id,
+                      label: ldr.fullName
+                    }))}
                     className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white"
-                  >
-                    {availableLeaders.map((ldr) => (
-                      <option key={ldr.id} value={ldr.id}>
-                        {ldr.fullName}
-                      </option>
-                    ))}
-                  </select>
+                  />
                 </div>
                 <div className="text-[11px] text-slate-400 space-y-1 bg-slate-900/60 p-2 rounded-lg border border-slate-800">
                   <div>
@@ -1879,20 +1880,20 @@ export const GatheringPlaceMonthlyReportWorkspace: React.FC<
                 {/* Unit Selector Filter for Preview */}
                 <div className="flex items-center space-x-2 text-xs">
                   <span className="text-slate-400">View Unit:</span>
-                  <select
-                    value={viewUnitFilter || 'all'}
-                    onChange={(e) =>
-                      setViewUnitFilter(e.target.value === 'all' ? null : e.target.value)
-                    }
-                    className="bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1 text-xs text-white"
-                  >
-                    <option value="all">All Stake Units (Consolidated)</option>
-                    {units.map((u) => (
-                      <option key={u.id} value={u.unitName}>
-                        {u.unitName}
-                      </option>
-                    ))}
-                  </select>
+                  <div className="min-w-[200px]">
+                    <SearchableSelect
+                      value={viewUnitFilter || 'all'}
+                      onChange={(val) => setViewUnitFilter(val === 'all' ? null : val)}
+                      ariaLabel="View Unit"
+                      clearValue="all"
+                      searchPlaceholder="Search unit..."
+                      options={[
+                        { value: 'all', label: 'All Stake Units (Consolidated)' },
+                        ...units.map((u) => ({ value: u.unitName, label: u.unitName }))
+                      ]}
+                      className="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1 text-xs text-white"
+                    />
+                  </div>
                 </div>
 
                 {/* Action Buttons */}

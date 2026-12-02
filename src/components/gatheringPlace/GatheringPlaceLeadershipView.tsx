@@ -22,6 +22,7 @@ import {
   HeartHandshake
 } from 'lucide-react'
 import { gatheringPlaceService } from '../../services/gatheringPlaceService'
+import { SearchableSelect } from '../common/SearchableSelect'
 import {
   GatheringPlaceAssessment,
   GatheringPlaceResponse,
@@ -477,18 +478,18 @@ export const GatheringPlaceLeadershipView: React.FC<GatheringPlaceLeadershipView
             <label className="block text-[11px] font-semibold text-slate-400 uppercase tracking-wider mb-1">
               Filter by Ward / Branch
             </label>
-            <select
+            <SearchableSelect
               value={wardFilter}
-              onChange={(e) => setWardFilter(e.target.value)}
+              onChange={(val) => setWardFilter(val)}
+              ariaLabel="Filter by Ward or Branch"
+              clearValue="all"
+              searchPlaceholder="Search ward or branch..."
+              options={[
+                { value: 'all', label: 'All Wards & Branches (Stake Wide)' },
+                ...WARD_BRANCH_OPTIONS.map((w) => ({ value: w, label: w }))
+              ]}
               className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-xs text-slate-200 focus:outline-none focus:ring-1 focus:ring-emerald-500"
-            >
-              <option value="all">All Wards & Branches (Stake Wide)</option>
-              {WARD_BRANCH_OPTIONS.map((w) => (
-                <option key={w} value={w}>
-                  {w}
-                </option>
-              ))}
-            </select>
+            />
           </div>
 
           {/* Current Status Filter */}

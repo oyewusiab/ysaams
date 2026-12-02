@@ -1730,7 +1730,14 @@ export const participantDuplicateService = {
     reason: string
     mergePayload?: Record<string, any> | null
     evidence?: Record<string, any>
-  }): Promise<{ success: boolean; requestId: string; status: string }> {
+  }): Promise<{
+    success: boolean
+    requestId: string
+    referenceCode?: string
+    requestType?: string
+    status: string
+    notifiedApprovers?: number
+  }> {
     const { data, error } = await supabase.rpc('rpc_create_duplicate_approval_request', {
       p_duplicate_case_id: params.duplicateCaseId,
       p_reason: params.reason,
@@ -1738,10 +1745,16 @@ export const participantDuplicateService = {
       p_evidence: params.evidence ?? {}
     })
     if (error) throw new Error(error.message)
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('ysaams:notifications-updated'))
+    }
     return {
       success: Boolean(data?.success),
       requestId: data?.requestId,
-      status: data?.status
+      referenceCode: data?.referenceCode,
+      requestType: data?.requestType,
+      status: data?.status,
+      notifiedApprovers: data?.notifiedApprovers
     }
   },
 
@@ -1756,7 +1769,7 @@ export const participantDuplicateService = {
     decision: 'approved' | 'rejected'
     rejectionReason?: string
     mergePayload?: Record<string, any> | null
-  }): Promise<{ success: boolean; status: string; mergeResult?: MergeExecutionResult }> {
+  }): Promise<{ success: boolean; status: string; referenceCode?: string; mergeResult?: MergeExecutionResult }> {
     const { data, error } = await supabase.rpc('rpc_review_duplicate_approval_request', {
       p_request_id: params.requestId,
       p_decision: params.decision,
@@ -1764,7 +1777,12 @@ export const participantDuplicateService = {
       p_merge_payload: params.mergePayload ?? null
     })
     if (error) throw new Error(error.message)
-    return data as { success: boolean; status: string; mergeResult?: MergeExecutionResult }
+    duplicateCasesCache = null
+    detectMemoCache.clear()
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('ysaams:notifications-updated'))
+    }
+    return data as { success: boolean; status: string; referenceCode?: string; mergeResult?: MergeExecutionResult }
   },
 
   async listUserNotifications(): Promise<UserNotification[]> {
@@ -1778,6 +1796,31 @@ export const participantDuplicateService = {
       p_notification_id: notificationId
     })
     if (error) throw new Error(error.message)
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('ysaams:notifications-updated'))
+    }
+  },
+
+  async markAllUserNotificationsRead(): Promise<number> {
+    const { data, error } = await supabase.rpc('rpc_mark_all_notifications_read')
+    if (error) {
+      // Fallback if migration 24 bulk RPC is not yet deployed: mark unread items individually
+      const current = await this.listUserNotifications().catch(() => [])
+      const unread = current.filter((n) => !n.is_read)
+      await Promise.all(
+        unread.map((n) =>
+          supabase.rpc('rpc_mark_notification_read', { p_notification_id: n.id })
+        )
+      )
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('ysaams:notifications-updated'))
+      }
+      return unread.length
+    }
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('ysaams:notifications-updated'))
+    }
+    return Number(data?.updatedCount || 0)
   },
 
   async dismissDuplicateCase(params: {

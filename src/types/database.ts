@@ -238,9 +238,15 @@ export type ReportSectionId =
 
 export type AdjustmentsSubtabId = 'adjustments' | 'corrections' | 'reconciliation'
 
+export type ReconciliationTabId = 'suggestions' | 'manual' | 'cases' | 'pending' | 'history'
+
+export type SettingsTabId = 'general' | 'users' | 'units'
+
 export interface ReportsLaunchRequest {
   section?: ReportSectionId
   adjustmentsSubtab?: AdjustmentsSubtabId
+  reconciliationTab?: ReconciliationTabId
+  focusRequestId?: string
   searchQuery?: string
   selectedKeys?: string[]
   selectedUnitIds?: string[]

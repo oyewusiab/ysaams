@@ -19,12 +19,16 @@ import {
   BookOpen,
   GitCompare,
   Eye,
-  EyeOff
+  EyeOff,
+  Building2,
+  UserCog,
+  Settings
 } from 'lucide-react'
 import { useAuth } from '../../context/AuthContext'
 import {
   LeadershipRoute,
   ReportsLaunchRequest,
+  SettingsTabId,
   StakeUnit,
   UserProfile,
   MemberRecord,
@@ -51,6 +55,8 @@ import {
 } from '../../services/activityService'
 import { attendanceService } from '../../services/attendanceService'
 import { ExecutiveDashboardView } from './ExecutiveDashboardView'
+import { NotificationCenter } from './NotificationCenter'
+import { SearchableSelect } from '../common/SearchableSelect'
 import { invalidateExecutiveDashboardCache } from '../../services/executiveDashboardService'
 import { ReportingWorkspace } from '../reporting/ReportingWorkspace'
 import { LiveActiveSessionView } from '../reporting/LiveActiveSessionView'
@@ -58,9 +64,12 @@ import { DataRetentionPanel } from '../reporting/DataRetentionPanel'
 import { GatheringPlaceLeadershipView } from '../gatheringPlace/GatheringPlaceLeadershipView'
 import {
   getRolePermittedNavItems,
+  getPermittedSettingsTabs,
   isLeadershipRoutePermitted,
+  isSettingsTabPermitted,
   RESTRICTED_MANUAL_CHECKIN_ROLES,
-  RoleNavAccess
+  RoleNavAccess,
+  SettingsTabDefinition
 } from '../layout/LeadershipSidebar'
 import {
   copyActivityCode,
@@ -75,21 +84,27 @@ import { formatIdentityTitle } from '../../lib/identityTitle'
 
 export {
   getRolePermittedNavItems,
+  getPermittedSettingsTabs,
   isLeadershipRoutePermitted,
+  isSettingsTabPermitted,
   RESTRICTED_MANUAL_CHECKIN_ROLES
 }
-export type { RoleNavAccess }
+export type { RoleNavAccess, SettingsTabDefinition }
 
 interface LeadershipPortalViewProps {
   currentSubpath: LeadershipRoute
   onNavigateSubpath: (subpath: LeadershipRoute) => void
   initialReportsLaunch?: ReportsLaunchRequest | null
+  initialSettingsTab?: SettingsTabId | null
+  onSettingsTabChange?: (tab: SettingsTabId) => void
 }
 
 export const LeadershipPortalView: React.FC<LeadershipPortalViewProps> = ({
   currentSubpath,
   onNavigateSubpath,
-  initialReportsLaunch = null
+  initialReportsLaunch = null,
+  initialSettingsTab = null,
+  onSettingsTabChange
 }) => {
   const {
     isAuthenticated,
@@ -103,6 +118,7 @@ export const LeadershipPortalView: React.FC<LeadershipPortalViewProps> = ({
     canRecordManualAttendance,
     canAccessGatheringPlace,
     canIdentifyDuplicateParticipants,
+    canApproveDuplicateRequests,
     manageableUnitIds,
     reportUnitFilter,
     isPasswordRecovery,
@@ -117,7 +133,21 @@ export const LeadershipPortalView: React.FC<LeadershipPortalViewProps> = ({
   const [reportsLaunchState, setReportsLaunchState] = useState<ReportsLaunchRequest | null>(
     initialReportsLaunch
   )
+  const [requestedSettingsTab, setRequestedSettingsTab] = useState<SettingsTabId>(
+    initialSettingsTab ||
+      (currentSubpath === 'users' ? 'users' : currentSubpath === 'units' ? 'units' : 'general')
+  )
   const lastInitialLaunchNonceRef = useRef<number | undefined>(initialReportsLaunch?.nonce)
+
+  useEffect(() => {
+    if (initialSettingsTab) {
+      setRequestedSettingsTab(initialSettingsTab)
+    } else if (currentSubpath === 'users') {
+      setRequestedSettingsTab('users')
+    } else if (currentSubpath === 'units') {
+      setRequestedSettingsTab('units')
+    }
+  }, [initialSettingsTab, currentSubpath])
 
   useEffect(() => {
     if (
@@ -144,6 +174,27 @@ export const LeadershipPortalView: React.FC<LeadershipPortalViewProps> = ({
       nonce: Date.now()
     })
     onNavigateSubpath('reports')
+  }
+
+  const openPendingApprovals = (requestId?: string) => {
+    setReportsLaunchState({
+      section: 'adjustments',
+      adjustmentsSubtab: 'reconciliation',
+      reconciliationTab: 'pending',
+      ...(requestId ? { focusRequestId: requestId } : {}),
+      nonce: Date.now()
+    })
+    onNavigateSubpath('reports')
+  }
+
+  const selectSettingsTab = (tab: SettingsTabId) => {
+    setRequestedSettingsTab(tab)
+    if (onSettingsTabChange) {
+      onSettingsTabChange(tab)
+    }
+    if (currentSubpath !== 'settings') {
+      onNavigateSubpath('settings')
+    }
   }
 
   const openReportWithOptions = (options: Omit<ReportsLaunchRequest, 'nonce'>) => {
@@ -323,7 +374,10 @@ export const LeadershipPortalView: React.FC<LeadershipPortalViewProps> = ({
       if (currentSubpath === 'dashboard') {
         // ExecutiveDashboardView fetches and caches its own optimized period & scope datasets
         return
-      } else if (currentSubpath === 'units') {
+      } else if (
+        currentSubpath === 'units' ||
+        (currentSubpath === 'settings' && requestedSettingsTab === 'units')
+      ) {
         if (!canAccessStakeUnits) return
         const uList = await adminService.listUnits()
         setUnits(uList)
@@ -379,7 +433,10 @@ export const LeadershipPortalView: React.FC<LeadershipPortalViewProps> = ({
         if (usrList && usrList.length > 0) {
           setUsersList(usrList)
         }
-      } else if (currentSubpath === 'users') {
+      } else if (
+        currentSubpath === 'users' ||
+        (currentSubpath === 'settings' && requestedSettingsTab === 'users')
+      ) {
         if (isStakeLeader) {
           const [uList, userProfiles] = await Promise.all([
             adminService.listUnits(),
@@ -404,7 +461,7 @@ export const LeadershipPortalView: React.FC<LeadershipPortalViewProps> = ({
   useEffect(() => {
     setStatusMsg(null)
     loadCurrentSubpathData()
-  }, [currentSubpath, isAuthenticated, canAccessStakeUnits])
+  }, [currentSubpath, requestedSettingsTab, isAuthenticated, canAccessStakeUnits, isStakeLeader])
 
   const handleSignIn = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -1244,14 +1301,20 @@ export const LeadershipPortalView: React.FC<LeadershipPortalViewProps> = ({
     }
   }
 
-  const isSubpathPermitted = isLeadershipRoutePermitted(currentSubpath, {
+  const roleNavAccess: RoleNavAccess = {
     isStakeLeader,
     canRecordManualAttendance,
     canAccessGatheringPlace,
     canAccessStakeUnits
-  })
+  }
 
-  if (!isSubpathPermitted) {
+  const isSubpathPermitted = isLeadershipRoutePermitted(currentSubpath, roleNavAccess)
+  const isSettingsShellRoute =
+    currentSubpath === 'settings' || currentSubpath === 'units' || currentSubpath === 'users'
+  const permittedSettingsTabs = getPermittedSettingsTabs(roleNavAccess)
+  const isRequestedSettingsTabAllowed = isSettingsTabPermitted(requestedSettingsTab, roleNavAccess)
+
+  if (!isSubpathPermitted || (isSettingsShellRoute && !isRequestedSettingsTabAllowed)) {
     return (
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-10 text-center max-w-lg mx-auto my-12 shadow-xl">
@@ -1281,6 +1344,13 @@ export const LeadershipPortalView: React.FC<LeadershipPortalViewProps> = ({
     )
   }
 
+  const activeSettingsTabLabel =
+    requestedSettingsTab === 'users'
+      ? 'User Governance'
+      : requestedSettingsTab === 'units'
+      ? 'Stake Units'
+      : 'General Settings'
+
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
       {/* Leadership Breadcrumb Header */}
@@ -1289,8 +1359,16 @@ export const LeadershipPortalView: React.FC<LeadershipPortalViewProps> = ({
           <span>Leadership Portal</span>
           <span>/</span>
           <span className="font-semibold text-slate-900 dark:text-white capitalize">
-            {currentSubpath.replace('-', ' ')}
+            {isSettingsShellRoute ? 'Settings' : currentSubpath.replace('-', ' ')}
           </span>
+          {isSettingsShellRoute && (
+            <>
+              <span>/</span>
+              <span className="font-semibold text-emerald-600 dark:text-emerald-400">
+                {activeSettingsTabLabel}
+              </span>
+            </>
+          )}
         </div>
       </div>
 
@@ -1299,23 +1377,71 @@ export const LeadershipPortalView: React.FC<LeadershipPortalViewProps> = ({
         <div className="flex flex-col sm:flex-row sm:items-center justify-between pb-6 mb-6 border-b border-slate-800 gap-4">
           <div>
             <span className="text-xs font-mono uppercase tracking-widest text-emerald-400 font-semibold">
-              Leadership Portal • /la/{currentSubpath}
+              Leadership Portal •{' '}
+              {isSettingsShellRoute
+                ? requestedSettingsTab === 'general'
+                  ? '/la/settings'
+                  : `/la/settings?tab=${requestedSettingsTab}`
+                : `/la/${currentSubpath}`}
             </span>
             <h2 className="text-2xl font-bold text-white capitalize mt-1">
-              {currentSubpath.replace('-', ' ')}
+              {isSettingsShellRoute ? 'Settings' : currentSubpath.replace('-', ' ')}
             </h2>
           </div>
 
-          <div className="text-xs bg-slate-950 px-3.5 py-2 rounded-xl border border-slate-800 text-slate-400 flex items-center space-x-2">
-            <span>Scoped User:</span>
-            <span className="font-semibold text-slate-200">{formatIdentityTitle(user?.fullName, user?.roles)}</span>
-            <span className="text-[11px] px-2 py-0.5 rounded bg-emerald-950 text-emerald-300 border border-emerald-800">
-              {hasStakeWideReadAccess
-                ? 'Stake Wide'
-                : (user?.unitAssignments || []).map(ua => ua.unitName).filter(Boolean).join(', ') || 'Unit Assigned'}
-            </span>
+          <div className="flex flex-wrap items-center gap-2.5">
+            {user?.id && (
+              <NotificationCenter
+                userId={user.id}
+                canApproveDuplicateRequests={canApproveDuplicateRequests}
+                onOpenApprovalRequest={(requestId) => openPendingApprovals(requestId)}
+              />
+            )}
+            <div className="text-xs bg-slate-950 px-3.5 py-2 rounded-xl border border-slate-800 text-slate-400 flex items-center space-x-2">
+              <span>Scoped User:</span>
+              <span className="font-semibold text-slate-200">{formatIdentityTitle(user?.fullName, user?.roles)}</span>
+              <span className="text-[11px] px-2 py-0.5 rounded bg-emerald-950 text-emerald-300 border border-emerald-800">
+                {hasStakeWideReadAccess
+                  ? 'Stake Wide'
+                  : (user?.unitAssignments || []).map(ua => ua.unitName).filter(Boolean).join(', ') || 'Unit Assigned'}
+              </span>
+            </div>
           </div>
         </div>
+
+        {/* Settings Internal Navigation Tabs (General Settings, User Governance, Stake Units) */}
+        {isSettingsShellRoute && (
+          <div
+            role="tablist"
+            aria-label="Settings sections"
+            data-testid="settings-navigation-tabs"
+            className="flex flex-wrap gap-2 pb-5 mb-6 border-b border-slate-800"
+          >
+            {permittedSettingsTabs.map((tab) => {
+              const isSelected = requestedSettingsTab === tab.id
+              const TabIcon =
+                tab.id === 'users' ? UserCog : tab.id === 'units' ? Building2 : Settings
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={isSelected}
+                  data-testid={`settings-tab-${tab.id}`}
+                  onClick={() => selectSettingsTab(tab.id)}
+                  className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold transition cursor-pointer ${
+                    isSelected
+                      ? 'bg-emerald-600 text-white shadow-xs'
+                      : 'bg-slate-950 border border-slate-800 text-slate-300 hover:bg-slate-800 hover:text-white'
+                  }`}
+                >
+                  <TabIcon className="w-3.5 h-3.5" />
+                  <span>{tab.label}</span>
+                </button>
+              )
+            })}
+          </div>
+        )}
 
         {/* Status Alerts */}
         {statusMsg && (
@@ -1370,8 +1496,8 @@ export const LeadershipPortalView: React.FC<LeadershipPortalViewProps> = ({
           />
         )}
 
-        {/* 2. UNITS MANAGEMENT VIEW */}
-        {currentSubpath === 'units' && (
+        {/* 2. UNITS MANAGEMENT VIEW (Nested under Settings -> Stake Units) */}
+        {isSettingsShellRoute && requestedSettingsTab === 'units' && isRequestedSettingsTabAllowed && (
           <div className="space-y-6">
             {isSystemAdmin ? (
               <form onSubmit={handleCreateUnit} className="bg-slate-950 border border-slate-800 p-4 rounded-xl flex flex-wrap gap-3 items-end">
@@ -1649,12 +1775,11 @@ export const LeadershipPortalView: React.FC<LeadershipPortalViewProps> = ({
                   )}
                   <div>
                     <label className="block text-[11px] text-slate-300 uppercase mb-1">Activity</label>
-                    <select
+                    <SearchableSelect
                       value={newSessActivityId}
-                      onChange={(e) => {
-                        const actId = e.target.value
+                      onChange={(actId) => {
                         setNewSessActivityId(actId)
-                        const chosen = activities.find(a => a.id === actId)
+                        const chosen = activities.find((a) => a.id === actId)
                         if (chosen && !newSessTitle.trim()) {
                           setNewSessTitle(
                             chosen.description
@@ -1663,15 +1788,21 @@ export const LeadershipPortalView: React.FC<LeadershipPortalViewProps> = ({
                           )
                         }
                       }}
+                      ariaLabel="Select Activity"
+                      searchPlaceholder="Search activities..."
+                      options={[
+                        { value: '', label: 'Select Activity' },
+                        ...activities.map((a) => ({
+                          value: a.id,
+                          label: `${a.title} (${a.category})${
+                            a.classOptions && a.classOptions.length > 0
+                              ? ` • ${a.classOptions.length} classes`
+                              : ''
+                          }`
+                        }))
+                      ]}
                       className="w-full px-3 py-2 bg-slate-900 border border-slate-800 rounded-lg text-xs text-white"
-                    >
-                      <option value="">Select Activity</option>
-                      {activities.map(a => (
-                        <option key={a.id} value={a.id}>
-                          {a.title} ({a.category}){a.classOptions && a.classOptions.length > 0 ? ` • ${a.classOptions.length} classes` : ''}
-                        </option>
-                      ))}
-                    </select>
+                    />
                   </div>
                   <div>
                     <label className="block text-[11px] text-slate-300 uppercase mb-1">Session Title</label>
@@ -2858,36 +2989,44 @@ export const LeadershipPortalView: React.FC<LeadershipPortalViewProps> = ({
                 <form onSubmit={handleManualCheckIn} className="space-y-4">
                   <div>
                     <label className="block text-xs font-semibold text-slate-300 uppercase mb-1">Active Session</label>
-                    <select
+                    <SearchableSelect
                       value={manualSessionId}
-                      onChange={(e) => {
-                        setManualSessionId(e.target.value)
+                      onChange={(val) => {
+                        setManualSessionId(val)
                         setManualMemberId('')
                         setManualSelectedClass('')
                       }}
+                      ariaLabel="Active Session"
+                      searchPlaceholder="Search active sessions..."
+                      options={[
+                        { value: '', label: 'Select Active Session' },
+                        ...sessions.map((s) => ({
+                          value: s.id,
+                          label: `${s.sessionTitle} (${s.sessionDate})`
+                        }))
+                      ]}
                       className="w-full px-3 py-2 bg-slate-900 border border-slate-800 rounded-xl text-xs text-white"
-                    >
-                      <option value="">Select Active Session</option>
-                      {sessions.map(s => <option key={s.id} value={s.id}>{s.sessionTitle} ({s.sessionDate})</option>)}
-                    </select>
+                    />
                   </div>
 
                   <div>
                     <label className="block text-xs font-semibold text-slate-300 uppercase mb-1">
                       Select Active Member ({eligibleManualMembers.length} in scope)
                     </label>
-                    <select
+                    <SearchableSelect
                       value={manualMemberId}
-                      onChange={(e) => setManualMemberId(e.target.value)}
+                      onChange={(val) => setManualMemberId(val)}
+                      ariaLabel="Select Active Member"
+                      searchPlaceholder="Search member by name or unit..."
+                      options={[
+                        { value: '', label: 'Select Member' },
+                        ...eligibleManualMembers.map((m) => ({
+                          value: m.id,
+                          label: `${m.fullName} (${m.homeUnitName || 'Unit'})`
+                        }))
+                      ]}
                       className="w-full px-3 py-2 bg-slate-900 border border-slate-800 rounded-xl text-xs text-white"
-                    >
-                      <option value="">Select Member</option>
-                      {eligibleManualMembers.map(m => (
-                        <option key={m.id} value={m.id}>
-                          {m.fullName} ({m.homeUnitName || 'Unit'})
-                        </option>
-                      ))}
-                    </select>
+                    />
                   </div>
 
                   {isManualSessionSkillAcquisition && (
@@ -2895,19 +3034,20 @@ export const LeadershipPortalView: React.FC<LeadershipPortalViewProps> = ({
                       <label className="block text-xs font-semibold text-slate-300 uppercase mb-1">
                         Skill Acquisition Class (Required)
                       </label>
-                      <select
-                        aria-label="Skill Acquisition Class"
+                      <SearchableSelect
+                        ariaLabel="Skill Acquisition Class"
                         value={manualSelectedClass}
-                        onChange={(e) => setManualSelectedClass(e.target.value)}
+                        onChange={(val) => setManualSelectedClass(val)}
+                        searchPlaceholder="Search skill class..."
+                        options={[
+                          { value: '', label: 'Select Skill Acquisition Class' },
+                          ...manualSessionClasses.map((cls) => ({
+                            value: cls,
+                            label: cls
+                          }))
+                        ]}
                         className="w-full px-3 py-2 bg-slate-900 border border-slate-800 rounded-xl text-xs text-white"
-                      >
-                        <option value="">Select Skill Acquisition Class</option>
-                        {manualSessionClasses.map(cls => (
-                          <option key={cls} value={cls}>
-                            {cls}
-                          </option>
-                        ))}
-                      </select>
+                      />
                     </div>
                   )}
 
@@ -2977,14 +3117,17 @@ export const LeadershipPortalView: React.FC<LeadershipPortalViewProps> = ({
                   </div>
                   <div>
                     <label className="block text-[11px] text-slate-300 uppercase mb-1">Home Ward / Branch *</label>
-                    <select
+                    <SearchableSelect
                       value={newMemberUnitId}
-                      onChange={(e) => setNewMemberUnitId(e.target.value)}
+                      onChange={(val) => setNewMemberUnitId(val)}
+                      ariaLabel="Home Ward or Branch"
+                      searchPlaceholder="Search ward or branch..."
+                      options={[
+                        { value: '', label: 'Select Unit' },
+                        ...memberCreatableUnits.map((u) => ({ value: u.id, label: u.unitName }))
+                      ]}
                       className="w-full px-3 py-2 bg-slate-900 border border-slate-800 rounded-lg text-xs text-white"
-                    >
-                      <option value="">Select Unit</option>
-                      {memberCreatableUnits.map(u => <option key={u.id} value={u.id}>{u.unitName}</option>)}
-                    </select>
+                    />
                   </div>
                   <div>
                     <label className="block text-[11px] text-slate-300 uppercase mb-1">Gender</label>
@@ -3077,19 +3220,20 @@ export const LeadershipPortalView: React.FC<LeadershipPortalViewProps> = ({
                 </div>
 
                 {units.length > 0 && (
-                  <select
-                    value={memberUnitFilter}
-                    onChange={(e) => setMemberUnitFilter(e.target.value)}
-                    className="px-3 py-1.5 bg-slate-900 border border-slate-800 rounded-lg text-xs text-slate-300 focus:outline-none focus:ring-1 focus:ring-emerald-500"
-                    aria-label="Filter census by unit"
-                  >
-                    <option value="all">All Units ({units.length})</option>
-                    {units.map((u) => (
-                      <option key={u.id} value={u.id}>
-                        {u.unitName}
-                      </option>
-                    ))}
-                  </select>
+                  <div className="min-w-[160px]">
+                    <SearchableSelect
+                      value={memberUnitFilter}
+                      onChange={(val) => setMemberUnitFilter(val)}
+                      clearValue="all"
+                      ariaLabel="Filter census by unit"
+                      searchPlaceholder="Search ward or branch..."
+                      options={[
+                        { value: 'all', label: `All Units (${units.length})` },
+                        ...units.map((u) => ({ value: u.id, label: u.unitName }))
+                      ]}
+                      className="w-full px-3 py-1.5 bg-slate-900 border border-slate-800 rounded-lg text-xs text-slate-300 focus:outline-none focus:ring-1 focus:ring-emerald-500"
+                    />
+                  </div>
                 )}
 
                 <select
@@ -3547,8 +3691,8 @@ export const LeadershipPortalView: React.FC<LeadershipPortalViewProps> = ({
           />
         )}
 
-        {/* 7. USER GOVERNANCE VIEW */}
-        {currentSubpath === 'users' && (
+        {/* 7. USER GOVERNANCE VIEW (Nested under Settings -> User Governance) */}
+        {isSettingsShellRoute && requestedSettingsTab === 'users' && isRequestedSettingsTabAllowed && (
           <div className="space-y-6">
             {!isStakeLeader ? (
               <div className="p-8 bg-slate-950 border border-slate-800 rounded-2xl text-center text-slate-400 space-y-4 max-w-lg mx-auto">
@@ -3671,32 +3815,40 @@ export const LeadershipPortalView: React.FC<LeadershipPortalViewProps> = ({
                           </div>
                           <div>
                             <label className="block text-[11px] text-slate-300 uppercase mb-1">Unit Assignment</label>
-                            <select
+                            <SearchableSelect
                               value={provUnitId}
-                              onChange={(e) => setProvUnitId(e.target.value)}
+                              onChange={(val) => setProvUnitId(val)}
                               disabled={['stake_clerk', 'stake_presidency', 'system_admin'].includes(provRole)}
+                              ariaLabel="Provisioning Unit Assignment"
+                              searchPlaceholder="Search ward or branch..."
+                              options={
+                                ['stake_clerk', 'stake_presidency', 'system_admin'].includes(provRole)
+                                  ? [{ value: '', label: 'Stake Wide (All Units)' }]
+                                  : provRole === 'ysa_leader'
+                                  ? [
+                                      { value: '', label: 'Select Scope' },
+                                      { value: 'all', label: 'All Stake Units (Approved YSA Scope)' },
+                                      ...units.map((u) => ({
+                                        value: u.id,
+                                        label: `${u.unitName} (${u.unitType})`
+                                      }))
+                                    ]
+                                  : provRole === 'bishop' || provRole === 'ward_clerk'
+                                  ? [
+                                      { value: '', label: 'Select Ward' },
+                                      ...units
+                                        .filter((u) => u.unitType === 'ward')
+                                        .map((u) => ({ value: u.id, label: u.unitName }))
+                                    ]
+                                  : [
+                                      { value: '', label: 'Select Branch' },
+                                      ...units
+                                        .filter((u) => u.unitType === 'branch')
+                                        .map((u) => ({ value: u.id, label: u.unitName }))
+                                    ]
+                              }
                               className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-lg text-xs text-white disabled:opacity-50"
-                            >
-                              {['stake_clerk', 'stake_presidency', 'system_admin'].includes(provRole) ? (
-                                <option value="">Stake Wide (All Units)</option>
-                              ) : provRole === 'ysa_leader' ? (
-                                <>
-                                  <option value="">Select Scope</option>
-                                  <option value="all">All Stake Units (Approved YSA Scope)</option>
-                                  {units.map(u => <option key={u.id} value={u.id}>{u.unitName} ({u.unitType})</option>)}
-                                </>
-                              ) : (provRole === 'bishop' || provRole === 'ward_clerk') ? (
-                                <>
-                                  <option value="">Select Ward</option>
-                                  {units.filter(u => u.unitType === 'ward').map(u => <option key={u.id} value={u.id}>{u.unitName}</option>)}
-                                </>
-                              ) : (
-                                <>
-                                  <option value="">Select Branch</option>
-                                  {units.filter(u => u.unitType === 'branch').map(u => <option key={u.id} value={u.id}>{u.unitName}</option>)}
-                                </>
-                              )}
-                            </select>
+                            />
                           </div>
                         </div>
                         <div className="flex justify-end pt-1">
@@ -3747,14 +3899,20 @@ export const LeadershipPortalView: React.FC<LeadershipPortalViewProps> = ({
                     >
                       <div className="flex-1 min-w-[200px]">
                         <label className="block text-[11px] text-slate-300 uppercase mb-1">Existing Leader Profile</label>
-                        <select
+                        <SearchableSelect
                           value={assignUserId}
-                          onChange={(e) => setAssignUserId(e.target.value)}
+                          onChange={(val) => setAssignUserId(val)}
+                          ariaLabel="Existing Leader Profile"
+                          searchPlaceholder="Search leaders by name or email..."
+                          options={[
+                            { value: '', label: 'Select User Profile' },
+                            ...usersList.map((u) => ({
+                              value: u.id,
+                              label: `${formatIdentityTitle(u.fullName, u.roles)} (${u.email})`
+                            }))
+                          ]}
                           className="w-full px-3 py-2 bg-slate-900 border border-slate-800 rounded-lg text-xs text-white"
-                        >
-                          <option value="">Select User Profile</option>
-                          {usersList.map(u => <option key={u.id} value={u.id}>{formatIdentityTitle(u.fullName, u.roles)} ({u.email})</option>) }
-                        </select>
+                        />
                       </div>
                       <div className="w-44">
                         <label className="block text-[11px] text-slate-300 uppercase mb-1">Assign Role</label>
@@ -3781,32 +3939,40 @@ export const LeadershipPortalView: React.FC<LeadershipPortalViewProps> = ({
                       </div>
                       <div className="w-48">
                         <label className="block text-[11px] text-slate-300 uppercase mb-1">Assign Unit</label>
-                        <select
+                        <SearchableSelect
                           value={assignUnitId}
-                          onChange={(e) => setAssignUnitId(e.target.value)}
+                          onChange={(val) => setAssignUnitId(val)}
                           disabled={['stake_clerk', 'stake_presidency', 'system_admin'].includes(assignRole)}
+                          ariaLabel="Assign Unit"
+                          searchPlaceholder="Search ward or branch..."
+                          options={
+                            ['stake_clerk', 'stake_presidency', 'system_admin'].includes(assignRole)
+                              ? [{ value: '', label: 'Stake Wide / None' }]
+                              : assignRole === 'ysa_leader'
+                              ? [
+                                  { value: '', label: 'None / Specific Unit' },
+                                  { value: 'all', label: 'All Stake Units (Approved YSA Scope)' },
+                                  ...units.map((u) => ({
+                                    value: u.id,
+                                    label: `${u.unitName} (${u.unitType})`
+                                  }))
+                                ]
+                              : assignRole === 'bishop' || assignRole === 'ward_clerk'
+                              ? [
+                                  { value: '', label: 'Select Ward' },
+                                  ...units
+                                    .filter((u) => u.unitType === 'ward')
+                                    .map((u) => ({ value: u.id, label: u.unitName }))
+                                ]
+                              : [
+                                  { value: '', label: 'Select Branch' },
+                                  ...units
+                                    .filter((u) => u.unitType === 'branch')
+                                    .map((u) => ({ value: u.id, label: u.unitName }))
+                                ]
+                          }
                           className="w-full px-3 py-2 bg-slate-900 border border-slate-800 rounded-lg text-xs text-white disabled:opacity-50"
-                        >
-                          {['stake_clerk', 'stake_presidency', 'system_admin'].includes(assignRole) ? (
-                            <option value="">Stake Wide / None</option>
-                          ) : assignRole === 'ysa_leader' ? (
-                            <>
-                              <option value="">None / Specific Unit</option>
-                              <option value="all">All Stake Units (Approved YSA Scope)</option>
-                              {units.map(u => <option key={u.id} value={u.id}>{u.unitName} ({u.unitType})</option>)}
-                            </>
-                          ) : (assignRole === 'bishop' || assignRole === 'ward_clerk') ? (
-                            <>
-                              <option value="">Select Ward</option>
-                              {units.filter(u => u.unitType === 'ward').map(u => <option key={u.id} value={u.id}>{u.unitName}</option>)}
-                            </>
-                          ) : (
-                            <>
-                              <option value="">Select Branch</option>
-                              {units.filter(u => u.unitType === 'branch').map(u => <option key={u.id} value={u.id}>{u.unitName}</option>)}
-                            </>
-                          )}
-                        </select>
+                        />
                       </div>
                       <button type="submit" className="px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg text-xs font-semibold">
                         Authorize Role
@@ -4158,8 +4324,8 @@ export const LeadershipPortalView: React.FC<LeadershipPortalViewProps> = ({
           </div>
         )}
 
-        {/* 10. SETTINGS & SECURITY PROFILE VIEW */}
-        {currentSubpath === 'settings' && (
+        {/* 10. SETTINGS & SECURITY PROFILE VIEW (General Settings tab) */}
+        {isSettingsShellRoute && requestedSettingsTab === 'general' && (
           <div className="space-y-6">
             <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
               <div className="p-5 bg-slate-950 border border-slate-800 rounded-xl space-y-3">

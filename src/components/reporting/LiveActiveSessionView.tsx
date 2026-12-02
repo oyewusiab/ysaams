@@ -20,8 +20,9 @@ import {
   exportToCsvAdvanced,
   exportToXlsxAdvanced
 } from '../../lib/exportUtils'
-import { humanizeErrorMessage } from '../../lib/errorUtils'
+import { categorizeAndHumanizeError, ErrorCategory } from '../../lib/errorUtils'
 import { formatLagosTimestampDisplay } from '../../lib/timezone'
+import { SearchableSelect } from '../common/SearchableSelect'
 import {
   Radio,
   RefreshCw,
@@ -181,7 +182,15 @@ export function computeLiveSessionMetrics(
       if (!r || !r.id) continue
       const rowSessionId = r.session_id ?? r.sessionId
       if (rowSessionId && rowSessionId !== sessionId) continue
-      if (r.is_cancelled === true || r.status === 'cancelled' || r.status === 'invalid') continue
+      if (
+        r.is_cancelled === true ||
+        r.is_voided === true ||
+        r.isVoided === true ||
+        r.status === 'cancelled' ||
+        r.status === 'invalid'
+      ) {
+        continue
+      }
 
       const recordId = String(r.id)
       if (seenMemberRecordIds.has(recordId)) continue
@@ -262,7 +271,16 @@ export function computeLiveSessionMetrics(
       if (!v || !v.id) continue
       const rowSessionId = v.session_id ?? v.sessionId
       if (rowSessionId && rowSessionId !== sessionId) continue
-      if (v.is_cancelled === true || v.status === 'cancelled' || v.status === 'invalid') continue
+      if (
+        v.is_cancelled === true ||
+        v.is_voided === true ||
+        v.isVoided === true ||
+        Boolean(v.merged_into_member_id ?? v.mergedIntoMemberId) ||
+        v.status === 'cancelled' ||
+        v.status === 'invalid'
+      ) {
+        continue
+      }
 
       const visitorRecordId = String(v.id)
       if (seenVisitorRecordIds.has(visitorRecordId)) continue
@@ -572,14 +590,23 @@ export const LiveActiveSessionView: React.FC<LiveActiveSessionViewProps> = ({
   const [isLoading, setIsLoading] = useState(true)
   const [hasLoadedOnce, setHasLoadedOnce] = useState(false)
   const [isRefreshing, setIsRefreshing] = useState(false)
-  const [statusState, setStatusState] = useState<'live' | 'refreshing' | 'stale'>('refreshing')
-  const [realtimeSubscribed, setRealtimeSubscribed] = useState(false)
+  const [syncState, setSyncState] = useState<'loading' | 'refreshing' | 'synced' | 'error'>('loading')
+  const [realtimeState, setRealtimeState] = useState<
+    'connecting' | 'connected' | 'reconnecting' | 'disconnected'
+  >('connecting')
+  const [pendingRecoveryVerification, setPendingRecoveryVerification] = useState(false)
   const [lastUpdated, setLastUpdated] = useState<string | null>(null)
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
+  const [errorCategory, setErrorCategory] = useState<ErrorCategory | null>(null)
   const [feedbackToast, setFeedbackToast] = useState<{ type: 'success' | 'error'; text: string } | null>(null)
 
   // Monotonic sequence counter to discard out-of-order concurrent responses
   const requestSeqRef = useRef(0)
+  // Unique mount instance token so multiple monitor mounts never collide on Realtime channels
+  const mountInstanceIdRef = useRef<string>(
+    `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
+  )
+  const hasHadRealtimeDropRef = useRef(false)
 
   const configuredClasses = useMemo(
     () => normalizeClassOptions(session.classOptions ?? activity?.classOptions),
@@ -611,14 +638,33 @@ export const LiveActiveSessionView: React.FC<LiveActiveSessionViewProps> = ({
     }
   }, [feedbackToast])
 
-  // Authoritative data fetcher
+  // Reset state cleanly when switching monitored sessions
+  useEffect(() => {
+    requestSeqRef.current++
+    hasHadRealtimeDropRef.current = false
+    setRawMemberRows([])
+    setRawVisitorRows([])
+    setMemberDirectoryMap(new Map())
+    setSelectedClassFilter('all')
+    setIsLoading(true)
+    setHasLoadedOnce(false)
+    setIsRefreshing(false)
+    setSyncState('loading')
+    setRealtimeState('connecting')
+    setPendingRecoveryVerification(false)
+    setLastUpdated(null)
+    setErrorMessage(null)
+    setErrorCategory(null)
+  }, [session.id])
+
+  // Authoritative data fetcher (uses flat columns to avoid PostgREST PGRST201 dual-FK embeds)
   const fetchAuthoritativeData = useCallback(
-    async (silent = false) => {
+    async (silent = false): Promise<boolean> => {
       const seq = ++requestSeqRef.current
 
       if (!silent) {
         setIsRefreshing(true)
-        setStatusState('refreshing')
+        setSyncState((prev) => (prev === 'loading' ? 'loading' : 'refreshing'))
       }
 
       // If unit-scoped user has 0 assigned units, return empty authoritative snapshot immediately
@@ -626,42 +672,70 @@ export const LiveActiveSessionView: React.FC<LiveActiveSessionViewProps> = ({
         if (seq === requestSeqRef.current) {
           setRawMemberRows([])
           setRawVisitorRows([])
+          setMemberDirectoryMap(new Map())
           setHasLoadedOnce(true)
           setLastUpdated(new Date().toISOString())
           setErrorMessage(null)
+          setErrorCategory(null)
+          setPendingRecoveryVerification(false)
           setIsLoading(false)
           setIsRefreshing(false)
-          setStatusState('live')
+          setSyncState('synced')
         }
-        return
+        return true
+      }
+
+      const runAttendanceQuery = async (includeVoided: boolean) => {
+        const columns = includeVoided
+          ? 'id, session_id, member_id, recorded_unit_id, recorded_by_terminal_id, selected_class, check_in_time, created_at, is_voided'
+          : 'id, session_id, member_id, recorded_unit_id, recorded_by_terminal_id, selected_class, check_in_time, created_at'
+        let query = supabase
+          .from('attendance_records')
+          .select(columns)
+          .eq('session_id', session.id)
+
+        if (Array.isArray(authorizedUnitIds) && authorizedUnitIds.length > 0) {
+          query = query.in('recorded_unit_id', authorizedUnitIds)
+        }
+        return query
+      }
+
+      const runVisitorQuery = async (includeExtended: boolean) => {
+        const columns = includeExtended
+          ? 'id, session_id, full_name, contact_phone, is_church_member, inviting_unit_id, selected_class, created_at, recorded_by_terminal_id, is_voided, merged_into_member_id'
+          : 'id, session_id, full_name, contact_phone, is_church_member, inviting_unit_id, selected_class, created_at, recorded_by_terminal_id'
+        let query = supabase
+          .from('session_visitors')
+          .select(columns)
+          .eq('session_id', session.id)
+
+        if (Array.isArray(authorizedUnitIds) && authorizedUnitIds.length > 0) {
+          query = query.in('inviting_unit_id', authorizedUnitIds)
+        }
+        return query
       }
 
       try {
-        // 1. Fetch Member Attendance Records for this session using ONLY actual schema columns
-        let attQuery = supabase
-          .from('attendance_records')
-          .select(
-            'id, session_id, member_id, recorded_unit_id, recorded_by_terminal_id, selected_class, check_in_time, created_at, members(id, full_name, preferred_name, member_number, home_unit_id)'
-          )
-          .eq('session_id', session.id)
+        let [attRes, visRes] = await Promise.all([
+          runAttendanceQuery(true),
+          runVisitorQuery(true)
+        ])
 
-        if (Array.isArray(authorizedUnitIds) && authorizedUnitIds.length > 0) {
-          attQuery = attQuery.in('recorded_unit_id', authorizedUnitIds)
+        // Graceful schema fallback if optional newer columns (is_voided / merged_into_member_id) are absent
+        if (
+          attRes.error &&
+          /is_voided|column .* does not exist|42703/i.test(attRes.error.message || '')
+        ) {
+          attRes = await runAttendanceQuery(false)
         }
-
-        // 2. Fetch Visitor Records for this session
-        let visQuery = supabase
-          .from('session_visitors')
-          .select(
-            'id, session_id, full_name, contact_phone, is_church_member, inviting_unit_id, selected_class, created_at, recorded_by_terminal_id'
+        if (
+          visRes.error &&
+          /is_voided|merged_into_member_id|column .* does not exist|42703/i.test(
+            visRes.error.message || ''
           )
-          .eq('session_id', session.id)
-
-        if (Array.isArray(authorizedUnitIds) && authorizedUnitIds.length > 0) {
-          visQuery = visQuery.in('inviting_unit_id', authorizedUnitIds)
+        ) {
+          visRes = await runVisitorQuery(false)
         }
-
-        const [attRes, visRes] = await Promise.all([attQuery, visQuery])
 
         if (attRes.error) throw attRes.error
         if (visRes.error) throw visRes.error
@@ -669,7 +743,7 @@ export const LiveActiveSessionView: React.FC<LiveActiveSessionViewProps> = ({
         const rawAtt = attRes.data || []
         const rawVis = visRes.data || []
 
-        // If any member attendance row is missing embedded member full_name, resolve from public.members
+        // Resolve member names & home units from public.members cleanly without ambiguous PostgREST embeds
         const missingMemberIds = Array.from(
           new Set(
             rawAtt
@@ -680,37 +754,51 @@ export const LiveActiveSessionView: React.FC<LiveActiveSessionViewProps> = ({
 
         const nextDirectoryMap = new Map<string, { fullName: string; homeUnitId?: string | null }>()
         if (missingMemberIds.length > 0) {
-          const memQuery = supabase
-            .from('members')
-            .select('id, full_name, home_unit_id')
-            .in('id', missingMemberIds)
-          if (memQuery && typeof memQuery.then === 'function') {
-            const { data: rawMembers } = await memQuery
-            for (const m of rawMembers || []) {
-              if (m?.id) {
-                nextDirectoryMap.set(String(m.id), {
-                  fullName: m.full_name || 'Member',
-                  homeUnitId: m.home_unit_id || null
-                })
+          try {
+            const memBuilder = supabase.from('members').select('id, full_name, home_unit_id')
+            const memQuery =
+              memBuilder && typeof memBuilder.in === 'function'
+                ? memBuilder.in('id', missingMemberIds)
+                : null
+            if (memQuery && typeof memQuery.then === 'function') {
+              const { data: rawMembers } = await memQuery
+              for (const m of rawMembers || []) {
+                if (m?.id) {
+                  nextDirectoryMap.set(String(m.id), {
+                    fullName: m.full_name || 'Member',
+                    homeUnitId: m.home_unit_id || null
+                  })
+                }
               }
             }
+          } catch {
+            // Non-blocking fallback: records still render with unit/session counts intact
           }
         }
 
         // Ignore stale out-of-order response
-        if (seq !== requestSeqRef.current) return
+        if (seq !== requestSeqRef.current) return false
 
         setMemberDirectoryMap(nextDirectoryMap)
         setRawMemberRows(rawAtt)
         setRawVisitorRows(rawVis)
         setHasLoadedOnce(true)
         setErrorMessage(null)
+        setErrorCategory(null)
+        setPendingRecoveryVerification(false)
         setLastUpdated(new Date().toISOString())
-        setStatusState('live')
+        setSyncState('synced')
+        return true
       } catch (err: unknown) {
-        if (seq !== requestSeqRef.current) return
-        setStatusState('stale')
-        setErrorMessage(humanizeErrorMessage(err, 'Could not refresh live attendance records.'))
+        if (seq !== requestSeqRef.current) return false
+        const categorized = categorizeAndHumanizeError(
+          err,
+          'Could not refresh live attendance records.'
+        )
+        setSyncState('error')
+        setErrorCategory(categorized.category)
+        setErrorMessage(categorized.userMessage)
+        return false
       } finally {
         if (seq === requestSeqRef.current) {
           setIsLoading(false)
@@ -721,70 +809,177 @@ export const LiveActiveSessionView: React.FC<LiveActiveSessionViewProps> = ({
     [session.id, authorizedUnitIds]
   )
 
-  // Setup Realtime & Bounded Polling
+  // Setup Realtime with safe exponential backoff reconnection, listener cleanup, and bounded polling fallback
   useEffect(() => {
     let mounted = true
-    fetchAuthoritativeData(false)
+    let activeChannel: any = null
+    let reconnectTimer: ReturnType<typeof setTimeout> | null = null
+    let realtimeDebounceTimer: ReturnType<typeof setTimeout> | null = null
+    let reconnectAttempt = 0
 
-    // Setup Supabase Realtime channel
-    const channel = supabase
-      .channel(`live-session-attendance-${session.id}`)
-      .on(
-        'postgres_changes',
-        {
-          event: '*',
-          schema: 'public',
-          table: 'attendance_records',
-          filter: `session_id=eq.${session.id}`
-        },
-        () => {
-          if (mounted) fetchAuthoritativeData(true)
+    const clearReconnectTimer = () => {
+      if (reconnectTimer !== null) {
+        clearTimeout(reconnectTimer)
+        reconnectTimer = null
+      }
+    }
+
+    const clearRealtimeDebounce = () => {
+      if (realtimeDebounceTimer !== null) {
+        clearTimeout(realtimeDebounceTimer)
+        realtimeDebounceTimer = null
+      }
+    }
+
+    const teardownActiveChannel = () => {
+      if (activeChannel) {
+        const ch = activeChannel
+        activeChannel = null
+        try {
+          supabase.removeChannel(ch)
+        } catch {
+          // Non-blocking cleanup
         }
-      )
-      .on(
-        'postgres_changes',
-        {
-          event: '*',
-          schema: 'public',
-          table: 'session_visitors',
-          filter: `session_id=eq.${session.id}`
-        },
-        () => {
-          if (mounted) fetchAuthoritativeData(true)
+      }
+    }
+
+    const scheduleRealtimeRefresh = () => {
+      if (!mounted) return
+      clearRealtimeDebounce()
+      realtimeDebounceTimer = setTimeout(() => {
+        if (mounted) {
+          void fetchAuthoritativeData(true)
         }
-      )
-      .subscribe((status) => {
-        if (!mounted) return
+      }, 150)
+    }
+
+    const connectRealtimeChannel = () => {
+      if (!mounted) return
+      clearReconnectTimer()
+      teardownActiveChannel()
+
+      const attemptNum = reconnectAttempt
+      const channelName = `live-session-attendance-${session.id}-${mountInstanceIdRef.current}-${attemptNum}`
+
+      setRealtimeState(attemptNum > 0 ? 'reconnecting' : 'connecting')
+
+      const channel = supabase
+        .channel(channelName)
+        .on(
+          'postgres_changes',
+          {
+            event: '*',
+            schema: 'public',
+            table: 'attendance_records',
+            filter: `session_id=eq.${session.id}`
+          },
+          () => {
+            scheduleRealtimeRefresh()
+          }
+        )
+        .on(
+          'postgres_changes',
+          {
+            event: '*',
+            schema: 'public',
+            table: 'session_visitors',
+            filter: `session_id=eq.${session.id}`
+          },
+          () => {
+            scheduleRealtimeRefresh()
+          }
+        )
+
+      activeChannel = channel
+
+      channel.subscribe((status: string) => {
+        // Guard against stale callbacks from a previously torn-down channel
+        if (!mounted || activeChannel !== channel) return
+
         if (status === 'SUBSCRIBED') {
-          setRealtimeSubscribed(true)
-          setStatusState((prev) => (prev === 'stale' ? 'live' : prev))
+          const recoveringFromDrop = hasHadRealtimeDropRef.current || reconnectAttempt > 0
+          reconnectAttempt = 0
+          setRealtimeState('connected')
+
+          // Never claim recovery until a fresh authoritative data refresh confirms it
+          if (recoveringFromDrop) {
+            hasHadRealtimeDropRef.current = false
+            setPendingRecoveryVerification(true)
+            void fetchAuthoritativeData(true)
+          }
         } else if (status === 'TIMED_OUT' || status === 'CHANNEL_ERROR' || status === 'CLOSED') {
-          setRealtimeSubscribed(false)
-          setStatusState('stale')
+          hasHadRealtimeDropRef.current = true
+          setRealtimeState('reconnecting')
+          teardownActiveChannel()
+
+          const backoffMs = Math.min(30000, 2000 * Math.pow(2, reconnectAttempt))
+          reconnectAttempt += 1
+          clearReconnectTimer()
+          reconnectTimer = setTimeout(() => {
+            if (mounted) {
+              connectRealtimeChannel()
+            }
+          }, backoffMs)
         }
       })
+    }
 
-    // Bounded polling fallback: runs every 10 seconds only when tab is visible
+    // 1. Always run initial authoritative HTTP sync independently of Realtime availability
+    void fetchAuthoritativeData(false)
+
+    // 2. Establish live Realtime channel
+    connectRealtimeChannel()
+
+    // 3. Bounded polling fallback: runs every 10 seconds only when tab is visible
     const pollingInterval = setInterval(() => {
       if (!mounted) return
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
         return
       }
-      fetchAuthoritativeData(true)
+      void fetchAuthoritativeData(true)
     }, 10000)
 
     const handleVisibilityChange = () => {
       if (document.visibilityState === 'visible' && mounted) {
-        fetchAuthoritativeData(true)
+        void fetchAuthoritativeData(true)
       }
     }
-    document.addEventListener('visibilitychange', handleVisibilityChange)
+
+    const handleOnline = () => {
+      if (!mounted) return
+      reconnectAttempt = 0
+      setPendingRecoveryVerification(true)
+      void fetchAuthoritativeData(true)
+      connectRealtimeChannel()
+    }
+
+    const handleOffline = () => {
+      if (!mounted) return
+      hasHadRealtimeDropRef.current = true
+      setRealtimeState('disconnected')
+    }
+
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', handleVisibilityChange)
+    }
+    if (typeof window !== 'undefined') {
+      window.addEventListener('online', handleOnline)
+      window.addEventListener('offline', handleOffline)
+    }
 
     return () => {
       mounted = false
-      supabase.removeChannel(channel)
+      clearReconnectTimer()
+      clearRealtimeDebounce()
+      teardownActiveChannel()
       clearInterval(pollingInterval)
-      document.removeEventListener('visibilitychange', handleVisibilityChange)
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', handleVisibilityChange)
+      }
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('online', handleOnline)
+        window.removeEventListener('offline', handleOffline)
+      }
     }
   }, [session.id, fetchAuthoritativeData])
 
@@ -968,31 +1163,70 @@ export const LiveActiveSessionView: React.FC<LiveActiveSessionViewProps> = ({
             className="inline-flex items-center space-x-2 px-3 py-1 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700"
             data-testid="live-monitor-connection-status"
           >
-            {statusState === 'live' && !errorMessage && (
+            {isLoading && !hasLoadedOnce && (
               <>
-                <Radio className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 animate-pulse" />
-                <span className="font-medium text-emerald-700 dark:text-emerald-400">
-                  {realtimeSubscribed ? 'Live (Realtime + Sync)' : 'Live (Auto-Sync)'}
-                </span>
+                <RefreshCw className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 animate-spin" />
+                <span className="font-medium text-blue-600 dark:text-blue-400">Loading</span>
               </>
             )}
-            {statusState === 'refreshing' && (
+            {!isLoading && syncState === 'refreshing' && (
               <>
                 <RefreshCw className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 animate-spin" />
                 <span className="font-medium text-blue-600 dark:text-blue-400">Refreshing</span>
               </>
             )}
-            {(statusState === 'stale' || Boolean(errorMessage)) && statusState !== 'refreshing' && (
+            {!isLoading && syncState !== 'refreshing' && Boolean(errorMessage) && (
               <>
-                <AlertCircle className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
-                <span className="font-medium text-amber-600 dark:text-amber-400">
-                  {hasLoadedOnce ? 'Stale — Reconnecting' : 'Connection Error'}
+                <AlertCircle className="w-3.5 h-3.5 text-red-600 dark:text-red-400" />
+                <span className="font-medium text-red-600 dark:text-red-400">
+                  {errorCategory === 'access_denied' || errorCategory === 'auth_expired'
+                    ? 'Authorization Error'
+                    : hasLoadedOnce
+                    ? 'Connection Error — Retrying'
+                    : 'Connection Error'}
                 </span>
               </>
             )}
+            {!isLoading &&
+              syncState === 'synced' &&
+              !errorMessage &&
+              (realtimeState === 'reconnecting' ||
+                realtimeState === 'disconnected' ||
+                pendingRecoveryVerification) && (
+                <>
+                  <AlertCircle className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
+                  <span className="font-medium text-amber-600 dark:text-amber-400">
+                    Reconnecting (Auto-Sync Active)
+                  </span>
+                </>
+              )}
+            {!isLoading &&
+              syncState === 'synced' &&
+              !errorMessage &&
+              realtimeState === 'connecting' &&
+              !pendingRecoveryVerification && (
+                <>
+                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                  <span className="font-medium text-emerald-700 dark:text-emerald-400">
+                    Synchronized (Connecting Live)
+                  </span>
+                </>
+              )}
+            {!isLoading &&
+              syncState === 'synced' &&
+              !errorMessage &&
+              realtimeState === 'connected' &&
+              !pendingRecoveryVerification && (
+                <>
+                  <Radio className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 animate-pulse" />
+                  <span className="font-medium text-emerald-700 dark:text-emerald-400">
+                    Connected • Synchronized
+                  </span>
+                </>
+              )}
             <span className="text-[10px] text-slate-400 font-mono">
               {lastUpdated
-                ? `Updated ${formatLagosTimestampDisplay(lastUpdated)}`
+                ? `Synced ${formatLagosTimestampDisplay(lastUpdated)}`
                 : 'Awaiting initial sync'}
             </span>
           </div>
@@ -1057,6 +1291,8 @@ export const LiveActiveSessionView: React.FC<LiveActiveSessionViewProps> = ({
               {errorMessage}
               {hasLoadedOnce && lastUpdated
                 ? ` Showing last verified snapshot from ${formatLagosTimestampDisplay(lastUpdated)}.`
+                : errorCategory === 'access_denied' || errorCategory === 'auth_expired'
+                ? ' Attendance records could not be retrieved due to permissions or session expiration.'
                 : ' Attendance figures cannot be displayed until connection is restored.'}
             </span>
           </div>
@@ -1069,6 +1305,31 @@ export const LiveActiveSessionView: React.FC<LiveActiveSessionViewProps> = ({
           </button>
         </div>
       )}
+
+      {/* Realtime dropped warning while authoritative data remains synced via fallback polling */}
+      {!errorMessage &&
+        hasLoadedOnce &&
+        (realtimeState === 'reconnecting' || realtimeState === 'disconnected') && (
+          <div
+            role="status"
+            data-testid="live-monitor-realtime-warning"
+            className="p-3 rounded-xl bg-amber-50/80 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/70 text-xs text-amber-800 dark:text-amber-300 flex items-center justify-between gap-3"
+          >
+            <div className="flex items-center space-x-2">
+              <AlertCircle className="w-4 h-4 shrink-0" />
+              <span>
+                Live Realtime stream temporarily interrupted — attempting automatic reconnection. Attendance figures remain synchronized via fallback refresh every 10 seconds.
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => fetchAuthoritativeData(false)}
+              className="px-2.5 py-1 rounded-lg bg-amber-200/60 dark:bg-amber-900/70 hover:bg-amber-200 dark:hover:bg-amber-800 text-amber-900 dark:text-amber-200 font-semibold shrink-0"
+            >
+              Refresh Now
+            </button>
+          </div>
+        )}
 
       {/* Session Code & Link Bar */}
       <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -1184,25 +1445,28 @@ export const LiveActiveSessionView: React.FC<LiveActiveSessionViewProps> = ({
               <label htmlFor="live-class-filter" className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
                 Filter Class:
               </label>
-              <select
-                id="live-class-filter"
-                aria-label="Filter by Skill Acquisition Class"
-                value={selectedClassFilter}
-                onChange={(e) => setSelectedClassFilter(e.target.value)}
-                className="px-2.5 py-1 bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg text-xs text-slate-800 dark:text-slate-200"
-              >
-                <option value="all">
-                  All Classes ({allMemberRecords.length + allVisitorRecords.length})
-                </option>
-                {classBreakdown.map((c) => {
-                  const val = c.className === 'Unassigned / Not Specified' ? '__unassigned__' : c.className
-                  return (
-                    <option key={c.className} value={val}>
-                      {c.className} ({c.total})
-                    </option>
-                  )
-                })}
-              </select>
+              <div className="min-w-[180px]">
+                <SearchableSelect
+                  id="live-class-filter"
+                  ariaLabel="Filter by Skill Acquisition Class"
+                  value={selectedClassFilter}
+                  onChange={(val) => setSelectedClassFilter(val)}
+                  clearValue="all"
+                  theme="auto"
+                  searchPlaceholder="Search skill class..."
+                  options={[
+                    {
+                      value: 'all',
+                      label: `All Classes (${allMemberRecords.length + allVisitorRecords.length})`
+                    },
+                    ...classBreakdown.map((c) => ({
+                      value: c.className === 'Unassigned / Not Specified' ? '__unassigned__' : c.className,
+                      label: `${c.className} (${c.total})`
+                    }))
+                  ]}
+                  className="w-full px-2.5 py-1 bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg text-xs text-slate-800 dark:text-slate-200"
+                />
+              </div>
             </div>
           </div>
 

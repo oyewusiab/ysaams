@@ -16,6 +16,7 @@ import {
   participantDuplicateService,
   toSqlParticipantRef
 } from '../../services/participantDuplicateService'
+import { SearchableSelect } from '../common/SearchableSelect'
 import {
   AlertTriangle,
   CheckCircle2,
@@ -47,6 +48,9 @@ interface ParticipantComparisonModalProps {
   onDismissed?: (fingerprint: string) => void
 }
 
+const EMPTY_MATCH_REASONS: DuplicateMatchReason[] = []
+const EMPTY_REPORTS: GatheringPlaceMonthlyReport[] = []
+
 export const ParticipantComparisonModal: React.FC<ParticipantComparisonModalProps> = ({
   isOpen,
   participants,
@@ -58,8 +62,8 @@ export const ParticipantComparisonModal: React.FC<ParticipantComparisonModalProp
   existingCaseId = null,
   confidenceScore = null,
   confidenceLevel = null,
-  matchReasons = [],
-  reports = [],
+  matchReasons = EMPTY_MATCH_REASONS,
+  reports = EMPTY_REPORTS,
   onClose,
   onMerged,
   onFlagged,
@@ -213,6 +217,22 @@ export const ParticipantComparisonModal: React.FC<ParticipantComparisonModalProp
     }
   }, [isOpen, survivingParticipant, duplicateParticipants, reports])
 
+  const callerAssignedUnitIds = useMemo(
+    () =>
+      Array.from(
+        new Set((caller.unitAssignments || []).map((ua) => ua.unitId).filter(Boolean))
+      ),
+    [caller.unitAssignments]
+  )
+
+  const distinctParticipantUnitIds = useMemo(
+    () =>
+      Array.from(
+        new Set(participants.map((p) => p.homeUnitId).filter((uid): uid is string => Boolean(uid)))
+      ),
+    [participants]
+  )
+
   if (!isOpen || participants.length < 2 || !survivingParticipant) return null
 
   const resolvedFieldSelection = (): MergeFieldSelection => {
@@ -254,8 +274,26 @@ export const ParticipantComparisonModal: React.FC<ParticipantComparisonModalProp
     }
   }
 
+  const isStakeWideCaller =
+    caller.roles.includes('system_admin') ||
+    caller.roles.includes('stake_presidency') ||
+    caller.roles.includes('stake_clerk') ||
+    Boolean(caller.isStakeWideAuthorized)
+
+  const isUnitLeaderCrossUnit =
+    !isStakeWideCaller &&
+    canMerge &&
+    (distinctParticipantUnitIds.length > 1 ||
+      distinctParticipantUnitIds.some((uid) => !callerAssignedUnitIds.includes(uid)))
+
+  const canExecuteDirectMerge = canMerge && !isUnitLeaderCrossUnit
+
+  const isClerkOrEscalationSubmitter = caller.roles.some((role) =>
+    ['ward_clerk', 'branch_clerk', 'stake_clerk', 'ysa_leader'].includes(role)
+  )
+
   const handleConfirmMerge = async () => {
-    if (!canMerge) return
+    if (!canExecuteDirectMerge) return
     const selection = resolvedFieldSelection()
     if (!selection.fullName) {
       setErrorMsg('A final Full Name must be selected or entered.')
@@ -306,9 +344,7 @@ export const ParticipantComparisonModal: React.FC<ParticipantComparisonModalProp
         matchReasons,
         submissionNote: reason.trim()
       })
-      const requiresApproval = caller.roles.some(role =>
-        ['ward_clerk', 'branch_clerk', 'stake_clerk', 'ysa_leader'].includes(role)
-      )
+      const requiresApproval = isClerkOrEscalationSubmitter || isUnitLeaderCrossUnit
       if (requiresApproval) {
         await participantDuplicateService.createDuplicateApprovalRequest({
           duplicateCaseId: res.caseId,
@@ -319,7 +355,13 @@ export const ParticipantComparisonModal: React.FC<ParticipantComparisonModalProp
             fieldSelections: resolvedFieldSelection()
           },
           evidence: {
-            participantKeys: participants.map(p => p.key),
+            participantKeys: participants.map((p) => p.key),
+            participantSummaries: participants.map((p) => ({
+              fullName: p.fullName,
+              unitName: p.homeUnitName || 'Unassigned',
+              classification: p.membershipClassification,
+              distinctSessionsAttended: p.distinctSessionsAttended
+            })),
             confidenceScore,
             confidenceLevel,
             matchReasons
@@ -663,18 +705,17 @@ export const ParticipantComparisonModal: React.FC<ParticipantComparisonModalProp
                 <span>Select Another Unit:</span>
               </label>
               {useCustomUnit && (
-                <select
+                <SearchableSelect
                   value={customUnitId}
-                  onChange={(e) => setCustomUnitId(e.target.value)}
+                  onChange={(val) => setCustomUnitId(val)}
+                  ariaLabel="Choose Ward or Branch"
+                  searchPlaceholder="Search ward or branch..."
+                  options={[
+                    { value: '', label: '-- Choose Ward / Branch --' },
+                    ...units.map((u) => ({ value: u.id, label: u.unitName }))
+                  ]}
                   className="w-full px-2.5 py-1.5 rounded bg-slate-950 border border-slate-700 text-white"
-                >
-                  <option value="">-- Choose Ward / Branch --</option>
-                  {units.map((u) => (
-                    <option key={u.id} value={u.id}>
-                      {u.unitName}
-                    </option>
-                  ))}
-                </select>
+                />
               )}
             </div>
 
@@ -848,16 +889,30 @@ export const ParticipantComparisonModal: React.FC<ParticipantComparisonModalProp
             />
           </div>
 
-          {!canMerge && (
+          {!canExecuteDirectMerge && (
             <div className="p-3 rounded-lg bg-slate-900 border border-slate-700 text-slate-300 text-[11px]">
-              Merge execution requires <strong>System Administrator</strong>,{' '}
-              <strong>Stake Presidency</strong>, or explicitly delegated{' '}
-              <strong>YSA Leader / Stake Clerk</strong> approval. You may submit this comparison as a{' '}
-              <strong>Flagged Duplicate Case</strong> for authorized reconciliation.
+              {isUnitLeaderCrossUnit ? (
+                <>
+                  These records span multiple wards/branches outside your single unit. Ordinary same-unit duplicates can be merged directly by you, while{' '}
+                  <strong>cross-unit cases must be escalated to Stake Presidency or System Administrator</strong> for approval.
+                </>
+              ) : caller.roles.some((r) => r === 'ward_clerk' || r === 'branch_clerk') ? (
+                <>
+                  Submitting this request will notify your unit&apos;s{' '}
+                  <strong>{caller.roles.includes('ward_clerk') ? 'Bishop' : 'Branch President'}</strong>{' '}
+                  for approval (or <strong>Stake Presidency / System Administrator</strong> if cross-unit). Clerks cannot approve their own requests.
+                </>
+              ) : (
+                <>
+                  Merge execution requires <strong>System Administrator</strong>,{' '}
+                  <strong>Stake Presidency</strong>, the responsible <strong>Bishop / Branch President</strong> (within their unit), or explicitly delegated{' '}
+                  <strong>YSA Leader / Stake Clerk</strong> authority. Submitting here creates an approval request and notifies authorized approvers.
+                </>
+              )}
             </div>
           )}
 
-          {canMerge && (
+          {canExecuteDirectMerge && (
             <label className="flex items-start gap-2.5 p-3 rounded-lg bg-emerald-950/30 border border-emerald-700/40 cursor-pointer">
               <input
                 type="checkbox"
@@ -925,7 +980,7 @@ export const ParticipantComparisonModal: React.FC<ParticipantComparisonModalProp
               >
                 Cancel
               </button>
-              {canMerge ? (
+              {canExecuteDirectMerge ? (
                 <button
                   type="button"
                   disabled={submitting}
@@ -942,7 +997,13 @@ export const ParticipantComparisonModal: React.FC<ParticipantComparisonModalProp
                   onClick={handleSubmitFlagOnly}
                   className="px-5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white font-bold flex items-center gap-2 cursor-pointer"
                 >
-                  <span>{submitting ? 'Submitting...' : 'Submit Duplicate Case for Review'}</span>
+                  <span>
+                    {submitting
+                      ? 'Submitting Request...'
+                      : isUnitLeaderCrossUnit
+                      ? 'Escalate to Stake Presidency for Approval'
+                      : 'Submit Duplicate Case for Approval'}
+                  </span>
                 </button>
               )}
             </div>

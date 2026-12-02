@@ -2,6 +2,7 @@ import React, { useState } from 'react'
 import { X, Upload, Trash2, CheckCircle2, AlertCircle, Shield } from 'lucide-react'
 import { StakeLeaderSignature, UserProfile } from '../../types/database'
 import { gatheringPlaceReportService } from '../../services/gatheringPlaceReportService'
+import { SearchableSelect } from '../common/SearchableSelect'
 
 interface SignatureManagementModalProps {
   isOpen: boolean
@@ -176,17 +177,17 @@ export const SignatureManagementModal: React.FC<SignatureManagementModalProps> =
               <label className="block text-slate-300 font-semibold mb-1">
                 Select Stake YSA Leader
               </label>
-              <select
+              <SearchableSelect
                 value={selectedLeaderId}
-                onChange={(e) => handleSelectLeader(e.target.value)}
+                onChange={(val) => handleSelectLeader(val)}
+                ariaLabel="Select Stake YSA Leader"
+                searchPlaceholder="Search leaders..."
+                options={leaders.map((leader) => ({
+                  value: leader.id,
+                  label: `${leader.fullName} (${leader.email})`
+                }))}
                 className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-slate-200 focus:outline-none focus:ring-2 focus:ring-emerald-500"
-              >
-                {leaders.map((leader) => (
-                  <option key={leader.id} value={leader.id}>
-                    {leader.fullName} ({leader.email})
-                  </option>
-                ))}
-              </select>
+              />
             </div>
           )}
 
